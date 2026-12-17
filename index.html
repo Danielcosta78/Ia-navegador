@@ -414,9 +414,9 @@ async function correrNavegador(url, script, meu, extra = {}) {
       const r = await gh('/repos/' + cfg.repo + '/contents/results/' + id + '.json?ref=results', 'application/vnd.github.raw+json');
       if (r.status === 404) {
         // O browser ainda pode estar à espera de controlo manual ou de um captcha
-        if (Date.now() - t0 > limite - 8000 && limite < 28 * 60 * 1000 && await aCorrer(id)) {
+        if (Date.now() - t0 > limite - 8000 && limite < 38 * 60 * 1000 && await aCorrer(id)) {
           limite += 60 * 1000;
-          if (!avisou) { avisou = true; addPasso('pointer', 'O browser está à espera de ti. Usa o botão “Abrir controlo do browser” que aparecerá nesta conversa.'); }
+          if (!avisou) { avisou = true; addPasso('pointer', 'O browser remoto continua a correr; a configuração do túnel ou o controlo manual podem demorar alguns minutos.'); }
         }
         continue;
       }
@@ -429,7 +429,7 @@ async function correrNavegador(url, script, meu, extra = {}) {
       }
       return { data, blob };
     }
-    throw new Error('O browser demorou mais de 4 minutos. Vê o separador Actions do repositório.');
+    throw new Error('O browser excedeu o limite de espera da app. Vê o separador Actions do repositório.');
   } finally {
     if (!linkRecebido) stream.close();
   }

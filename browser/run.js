@@ -19,7 +19,7 @@ const TARGET = RAW_TARGET && !/^[a-z][a-z0-9+.-]*:\/\//i.test(RAW_TARGET.trim())
 // ───── Controlo manual: tu assumes o browser quando a IA não consegue passar ─────
 const TOKEN = crypto.randomBytes(18).toString('hex');
 let browser, page, atual;
-let humano = false, devolvido = false, viu = false, ultimoPing = 0, pausaMs = 0;
+let humano = false, devolvido = false, viu = false, ultimoPing = 0, pausaMs = 0, pausaAtiva = 0;
 let servidorP = null, tunel = null, srv = null, fotoP = null;
 let credencialPendente = null;
 const segredos = [];
@@ -157,7 +157,8 @@ function atender(req, res) {
 }
 
 async function esperarControlo(link) {
-  const limite = Date.now() + 120000;
+  // Quick Tunnel DNS publication is currently delayed by several minutes for some hostnames.
+  const limite = Date.now() + 8 * 60 * 1000;
   let ultimoErro = 'o endereço ainda não respondeu';
   let tentativa = 0;
   while (Date.now() < limite) {
@@ -166,11 +167,14 @@ async function esperarControlo(link) {
       const html = await r.text();
       if (r.status === 200 && html.includes('<title>Controlo do browser</title>')) return;
       ultimoErro = 'resposta HTTP ' + r.status + ' sem a página de controlo';
-    } catch (e) { ultimoErro = String(e.cause?.message || e.message || e).slice(0, 160); }
+    } catch (e) {
+      ultimoErro = e.cause?.code === 'ENOTFOUND' || e.code === 'ENOTFOUND'
+        ? 'DNS ENOTFOUND: o hostname Quick Tunnel ainda não foi publicado' : String(e.cause?.message || e.message || e).slice(0, 160);
+    }
     tentativa++;
     await new Promise((res) => setTimeout(res, Math.min(5000, 1000 * Math.ceil(tentativa / 2))));
   }
-  throw new Error('O túnel Cloudflare não conseguiu carregar a página de controlo em 120 segundos (' + ultimoErro + ').');
+  throw new Error('O túnel Cloudflare não ficou acessível após 8 minutos (' + ultimoErro + '). O DNS de Quick Tunnels pode estar atrasado na Cloudflare; tenta novamente ou usa um named tunnel com domínio próprio.');
 }
 
 function abrirControlo() {
@@ -197,7 +201,7 @@ function abrirControlo() {
       tunel.stderr.on('data', ler);
       tunel.on('error', (e) => { if (!resolvido) { resolvido = true; no(new Error('Não consegui iniciar o túnel: ' + e.message)); } });
       tunel.on('exit', (code, signal) => { if (!resolvido) { resolvido = true; no(new Error('O túnel fechou antes de ficar pronto (código ' + code + ', sinal ' + signal + '). ' + cloudflaredLog.trim())); } });
-      setTimeout(() => { if (!resolvido) { resolvido = true; no(new Error('O túnel demorou mais de 125 segundos a disponibilizar a página de controlo. ' + cloudflaredLog.trim())); } }, 125000);
+      setTimeout(() => { if (!resolvido) { resolvido = true; no(new Error('O túnel demorou mais de 8 minutos a disponibilizar a página de controlo. ' + cloudflaredLog.trim())); } }, 510000);
     });
   });
   return servidorP;
@@ -218,29 +222,32 @@ async function pedirAjuda(motivo = 'Preciso de ajuda') {
   if (!CHAVE_H)
     throw new Error('Controlo manual indisponível: a app não enviou a chave. Atualiza a app (index.html) e o workflow.');
   if (!page) throw new Error('Não há página aberta.');
-  const t0 = Date.now();
-  const link = await abrirControlo();
-  devolvido = false; viu = false; ultimoPing = Date.now(); humano = true;
+  const pausaInicio = Date.now(); pausaAtiva = pausaInicio;
   try {
-    await avisar(motivo, link);
-    const fim = await new Promise((res) => {
-      const iv = setInterval(() => {
-        const agora = Date.now();
-        let r = '';
-        if (devolvido) r = 'ok';
-        else if (agora - t0 > 20 * 60 * 1000) r = 'passaram 20 minutos';
-        else if (!viu && agora - t0 > 10 * 60 * 1000) r = 'ninguém abriu o link em 10 minutos';
-        else if (viu && agora - ultimoPing > 4 * 60 * 1000) r = 'a página de controlo foi fechada';
-        if (r) { clearInterval(iv); res(r); }
-      }, 1000);
-    });
-    if (fim !== 'ok') throw new Error('O utilizador não devolveu o controlo: ' + fim + '.');
+    const link = await abrirControlo();
+    const t0 = Date.now();
+    devolvido = false; viu = false; ultimoPing = Date.now(); humano = true;
+    try {
+      await avisar(motivo, link);
+      const fim = await new Promise((res) => {
+        const iv = setInterval(() => {
+          const agora = Date.now();
+          let r = '';
+          if (devolvido) r = 'ok';
+          else if (agora - t0 > 20 * 60 * 1000) r = 'passaram 20 minutos';
+          else if (!viu && agora - t0 > 10 * 60 * 1000) r = 'ninguém abriu o link em 10 minutos';
+          else if (viu && agora - ultimoPing > 4 * 60 * 1000) r = 'a página de controlo foi fechada';
+          if (r) { clearInterval(iv); res(r); }
+        }, 1000);
+      });
+      if (fim !== 'ok') throw new Error('O utilizador não devolveu o controlo: ' + fim + '.');
+      registar('O utilizador assumiu o controlo durante ' + Math.round((Date.now() - t0) / 1000) + ' s e devolveu-o.');
+      return 'O utilizador resolveu e devolveu o controlo.';
+    } finally { humano = false; }
   } finally {
-    humano = false;
-    pausaMs += Date.now() - t0;
+    pausaMs += Date.now() - pausaInicio;
+    pausaAtiva = 0;
   }
-  registar('O utilizador assumiu o controlo durante ' + Math.round((Date.now() - t0) / 1000) + ' s e devolveu-o.');
-  return 'O utilizador resolveu e devolveu o controlo.';
 }
 
 // As credenciais são pedidas à app através do túnel temporário, nunca via IA ou inputs do workflow.
@@ -254,23 +261,29 @@ async function pedirCredenciais(host) {
     throw new Error('As credenciais só podem ser pedidas para o hostname HTTPS atualmente aberto (' + atual.hostname + ').');
   if (!CHAVE_H) throw new Error('Cofre de credenciais indisponível: falta a chave temporária do controlo.');
   if (credencialPendente) throw new Error('Já existe um pedido de credenciais pendente.');
-  const link = await abrirControlo();
-  const credenciais = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      if (credencialPendente) credencialPendente = null;
-      reject(new Error('A app não disponibilizou credenciais para ' + dominio + ' a tempo.'));
-    }, 120000);
-    credencialPendente = { host: dominio, resolve, reject, timer };
-  });
+  const pausaInicio = Date.now(); pausaAtiva = pausaInicio;
   try {
-    await avisar('CREDENCIAIS:' + dominio, link);
-    return await credenciais;
-  } catch (e) {
-    if (credencialPendente?.host === dominio) {
-      clearTimeout(credencialPendente.timer);
-      credencialPendente = null;
+    const link = await abrirControlo();
+    const credenciais = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (credencialPendente) credencialPendente = null;
+        reject(new Error('A app não disponibilizou credenciais para ' + dominio + ' a tempo.'));
+      }, 120000);
+      credencialPendente = { host: dominio, resolve, reject, timer };
+    });
+    try {
+      await avisar('CREDENCIAIS:' + dominio, link);
+      return await credenciais;
+    } catch (e) {
+      if (credencialPendente?.host === dominio) {
+        clearTimeout(credencialPendente.timer);
+        credencialPendente = null;
+      }
+      throw e;
     }
-    throw e;
+  } finally {
+    pausaMs += Date.now() - pausaInicio;
+    pausaAtiva = 0;
   }
 }
 
@@ -314,14 +327,14 @@ async function seBloqueado() {
     } else if (SCRIPT_B64) {
       // O script recebe helpers para pedir ajuda, detetar bloqueios e obter credenciais sem expô-las à IA.
       const code = Buffer.from(SCRIPT_B64, 'base64').toString('utf8');
-      const fn = new AsyncFunction('page', 'context', 'log', 'pedirAjuda', 'seBloqueado', 'pedirCredenciais', code);
-      // O limite de 6 minutos não conta o tempo em que tiveste o controlo.
+      const fn = new AsyncFunction('page', 'context', 'log', 'pedirAjuda', 'seBloqueado', 'pedirCredenciais', 'console', code);
+      // O limite de 10 minutos exclui DNS lento, credenciais e controlo manual.
       const inicio = Date.now();
       let temporizador;
       const limite = new Promise((_, no) => {
         temporizador = setInterval(() => {
-          if (Date.now() - inicio - pausaMs > 360000)
-            no(new Error('O script demorou mais de 6 minutos (sem contar o tempo em que tiveste o controlo).'));
+          if (Date.now() - inicio - pausaMs - (pausaAtiva ? Date.now() - pausaAtiva : 0) > 600000)
+            no(new Error('O script demorou mais de 10 minutos (sem contar esperas de DNS, credenciais ou controlo manual).'));
         }, 1000);
       });
       let returned;
