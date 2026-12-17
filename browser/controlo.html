@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0c0e13"><meta name="color-scheme" content="dark"><meta name="robots" content="noindex">
+<meta name="theme-color" content="#0c0e13"><meta name="color-scheme" content="dark"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
 <title>Controlo do browser</title>
 <style>
 :root{--bg:#0c0e13;--panel:#12151c;--card:#171b24;--line:#252a36;--txt:#e9ecf2;--dim:#8a93a6;--acc:#f6821f}
@@ -39,13 +39,16 @@ body.ia button,body.ia input{opacity:.45;pointer-events:none}
 <div class="barra"><input id="ir" placeholder="Ir para endereço" inputmode="url" autocapitalize="off" autocomplete="off"><button id="irb">Ir</button></div>
 <script>
 const $ = id => document.getElementById(id);
+const chave = new URLSearchParams(location.hash.slice(1)).get('k') || '';
+history.replaceState(null, '', location.pathname + location.search);
 let humano = false, falhas = 0, acabou = false, ocupado = false;
 function aviso(t) { $('aviso').textContent = t || ''; }
 async function atualizar() {
   if (ocupado || acabou) return;
   ocupado = true;
   try {
-    const r = await fetch('shot?' + Date.now(), { cache: 'no-store' });
+    if (!/^[a-f0-9]{64}$/.test(chave)) throw new Error('Abre o controlo pelo botão seguro apresentado na aplicação.');
+    const r = await fetch('shot?' + Date.now(), { cache: 'no-store', headers: { 'X-S': chave } });
     if (!r.ok) throw new Error('sem imagem');
     falhas = 0;
     humano = r.headers.get('x-modo') === 'humano';
@@ -66,7 +69,7 @@ async function ciclo() {
 }
 async function ev(o) {
   try {
-    const r = await fetch('ev', { method: 'POST', body: JSON.stringify(o) });
+    const r = await fetch('ev', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-S': chave }, body: JSON.stringify(o) });
     if (r.status === 409) aviso('A IA tem o controlo neste momento.');
     return r.ok;
   } catch { return false; }

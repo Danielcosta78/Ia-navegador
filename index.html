@@ -120,7 +120,10 @@ dialog .tar{border:1px solid var(--line);border-radius:12px;padding:10px;margin-
   <input id="cRepo" placeholder="Danielcosta78/Ia-navegador" autocapitalize="off" autocomplete="off">
   <label>Token do GitHub</label>
   <input id="cToken" type="password" placeholder="github_pat_..." autocomplete="off">
-  <div class="ok"><button class="p" id="guardar">Guardar</button><button id="fecharCfg">Cancelar</button></div>
+  <div class="ok"><button type="button" class="p" id="guardar">Guardar</button><button type="button" id="fecharCfg">Cancelar</button></div>
+  <div class="ok"><button type="button" id="exportarCfg">Exportar definições</button><button type="button" id="importarCfg">Importar definições</button></div>
+  <input id="ficheiroCfg" type="file" accept="application/json,.json" hidden>
+  <p style="font-size:12px;color:var(--dim);margin-top:8px">O ficheiro exportado inclui o token do GitHub em texto simples. Guarda-o num local seguro.</p>
 </dialog>
 <dialog id="auto">
   <b>Automações</b>
@@ -330,6 +333,22 @@ async function aCorrer(id) {
     return !!run && run.status !== 'completed';
   } catch { return false; }
 }
+function novaChaveControlo() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+async function sha256Hex(texto) {
+  const bytes = new TextEncoder().encode(texto);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+function mostrarLinkControlo(url) {
+  const d = document.createElement('div'); d.className = 'passo'; d.innerHTML = ico('pointer');
+  const texto = document.createElement('span'); texto.textContent = 'O browser está à espera de ti. ';
+  const a = document.createElement('a'); a.className = 'btn p'; a.href = url;
+  a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'Abrir controlo do browser';
+  d.append(texto, a); $('chat').appendChild(d); $('chat').scrollTop = 1e9;
+}
 async function correrNavegador(url, script, meu, extra = {}) {
   if (!cfg.token || !cfg.repo) throw new Error('Falta configurar o token do GitHub e o repositório em Definições.');
   if (!ramo) {
@@ -338,33 +357,53 @@ async function correrNavegador(url, script, meu, extra = {}) {
     ramo = (await i.json()).default_branch;
   }
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const d = await gh('/repos/' + cfg.repo + '/actions/workflows/browser.yml/dispatches', null, {
-    method: 'POST', body: JSON.stringify({ ref: ramo, inputs: { task_id: id, url, script: script ? b64(script) : '', manual: extra.manual ? 'true' : 'false' } }) });
-  if (d.status !== 204) throw new Error('Falta configurar: o GitHub não iniciou o browser (' + d.status + '). Confirma que existe .github/workflows/browser.yml e que o token tem Actions: Read and write. ' + (await d.text()).slice(0, 200));
-  const t0 = Date.now();
-  let limite = 4 * 60 * 1000, avisou = false;
-  while (Date.now() - t0 < limite) {
-    await new Promise(r => setTimeout(r, 4000));
-    if (meu !== turno) return null;
-    const r = await gh('/repos/' + cfg.repo + '/contents/results/' + id + '.json?ref=results', 'application/vnd.github.raw+json');
-    if (r.status === 404) {
-      // Passou o tempo normal mas o browser ainda corre: está à espera de ti (captcha ou controlo manual)
-      if (Date.now() - t0 > limite - 8000 && limite < 28 * 60 * 1000 && await aCorrer(id)) {
-        limite += 60 * 1000;
-        if (!avisou) { avisou = true; addPasso('pointer', 'O browser está à espera de ti. Abre o aviso do ntfy para assumir o controlo.'); }
+  const chave = novaChaveControlo();
+  const h = await sha256Hex(chave);
+  let linkRecebido = false;
+  const stream = new EventSource('https://ntfy.sh/agw-' + id + '/sse?since=all');
+  stream.onmessage = e => {
+    if (linkRecebido) return;
+    let msg; try { msg = JSON.parse(e.data); } catch { return; }
+    if (msg.event !== 'message' || typeof msg.message !== 'string') return;
+    const link = msg.message.split(/\r?\n/, 1)[0].trim();
+    if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com\/c\/[a-f0-9]{36}\/$/.test(link)) return;
+    linkRecebido = true; stream.close();
+    mostrarLinkControlo(link + '#k=' + encodeURIComponent(chave));
+  };
+  try {
+    const d = await gh('/repos/' + cfg.repo + '/actions/workflows/browser.yml/dispatches', null, {
+      method: 'POST', body: JSON.stringify({ ref: ramo, inputs: {
+        task_id: id, url, script: script ? b64(script) : '',
+        manual: extra.manual ? 'true' : 'false', h
+      } }) });
+    if (d.status !== 204) throw new Error('Falta configurar: o GitHub não iniciou o browser (' + d.status + '). Confirma o workflow e as permissões Actions: Read and write. ' + (await d.text()).slice(0, 200));
+    const t0 = Date.now();
+    let limite = 4 * 60 * 1000, avisou = false;
+    while (Date.now() - t0 < limite) {
+      await new Promise(r => setTimeout(r, 4000));
+      if (meu !== turno) return null;
+      const r = await gh('/repos/' + cfg.repo + '/contents/results/' + id + '.json?ref=results', 'application/vnd.github.raw+json');
+      if (r.status === 404) {
+        // O browser ainda pode estar à espera de controlo manual ou de um captcha
+        if (Date.now() - t0 > limite - 8000 && limite < 28 * 60 * 1000 && await aCorrer(id)) {
+          limite += 60 * 1000;
+          if (!avisou) { avisou = true; addPasso('pointer', 'O browser está à espera de ti. Usa o botão “Abrir controlo do browser” que aparecerá nesta conversa.'); }
+        }
+        continue;
       }
-      continue;
+      if (!r.ok) throw new Error('Erro a ler o resultado do browser (' + r.status + ').');
+      const data = JSON.parse(await r.text());
+      let blob = null;
+      if (data.screenshot) {
+        const s = await gh('/repos/' + cfg.repo + '/contents/results/' + id + '.jpg?ref=results', 'application/vnd.github.raw+json');
+        if (s.ok) blob = await s.blob();
+      }
+      return { data, blob };
     }
-    if (!r.ok) throw new Error('Erro a ler o resultado do browser (' + r.status + ').');
-    const data = JSON.parse(await r.text());
-    let blob = null;
-    if (data.screenshot) {
-      const s = await gh('/repos/' + cfg.repo + '/contents/results/' + id + '.jpg?ref=results', 'application/vnd.github.raw+json');
-      if (s.ok) blob = await s.blob();
-    }
-    return { data, blob };
+    throw new Error('O browser demorou mais de 4 minutos. Vê o separador Actions do repositório.');
+  } finally {
+    if (!linkRecebido) stream.close();
   }
-  throw new Error('O browser demorou mais de 4 minutos. Vê o separador Actions do repositório.');
 }
 function resumo(d) {
   const el = (d.elementos || []).slice(0, 40).map(e => `${e.tag}${e.type ? ':' + e.type : ''} "${e.nome}"${e.href ? ' → ' + e.href : ''}`).join('\n');
@@ -510,7 +549,7 @@ $('ctrlBtn').onclick = async () => {
   if (url === null) return;
   const meu = ++turno;
   ativo = true; botao();
-  addPasso('pointer', 'A iniciar o browser. Vais receber um aviso no ntfy com o link de controlo (demora 1 a 2 minutos).');
+  addPasso('pointer', 'A iniciar o browser. O link seguro para o controlo aparecerá nesta conversa quando estiver pronto.');
   try {
     const r = await correrNavegador(url.trim(), '', meu, { manual: true });
     if (r && meu === turno) {
@@ -527,6 +566,47 @@ function abrirCfg() {
 }
 $('cfgBtn').onclick = abrirCfg;
 $('fecharCfg').onclick = () => $('cfg').close();
+$('exportarCfg').onclick = () => {
+  if (!confirm('O JSON inclui o token do GitHub em texto simples. Guarda-o em segurança e não o partilhes. Exportar agora?')) return;
+  const config = {
+    worker: $('cWorker').value.trim(),
+    modelo: $('cModelo').value,
+    repo: $('cRepo').value.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, ''),
+    token: $('cToken').value.trim()
+  };
+  const ficheiro = new Blob([JSON.stringify({ format: 'agente-web-config', version: 1, exportedAt: new Date().toISOString(), config }, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(ficheiro), a = document.createElement('a');
+  a.href = url; a.download = 'agente-web-config.json'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+$('importarCfg').onclick = () => { $('ficheiroCfg').value = ''; $('ficheiroCfg').click(); };
+$('ficheiroCfg').onchange = async () => {
+  const ficheiro = $('ficheiroCfg').files && $('ficheiroCfg').files[0];
+  if (!ficheiro) return;
+  try {
+    if (ficheiro.size > 128 * 1024) throw new Error('O ficheiro é demasiado grande.');
+    const dados = JSON.parse(await ficheiro.text());
+    if (!dados || typeof dados !== 'object' || (dados.format && dados.format !== 'agente-web-config') || (dados.version && dados.version !== 1))
+      throw new Error('Formato de configuração não reconhecido.');
+    const c = dados.config && typeof dados.config === 'object' ? dados.config : dados;
+    for (const k of ['worker', 'modelo', 'repo', 'token']) if (typeof c[k] !== 'string') throw new Error('Falta o campo ' + k + '.');
+    const worker = c.worker.trim();
+    if (worker) {
+      let u; try { u = new URL(worker); } catch { throw new Error('O endereço do Worker não é válido.'); }
+      if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password) throw new Error('O endereço do Worker deve ser HTTP(S) e não pode incluir credenciais.');
+    }
+    const repo = c.repo.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
+    if (repo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('O repositório deve ter o formato utilizador/repo.');
+    if (!['@cf/openai/gpt-oss-120b', '@cf/openai/gpt-oss-20b'].includes(c.modelo)) throw new Error('O modelo no ficheiro não é suportado.');
+    if (c.token.length > 5000) throw new Error('O token no ficheiro é demasiado longo.');
+    $('cWorker').value = worker; $('cModelo').value = c.modelo; $('cRepo').value = repo; $('cToken').value = c.token.trim();
+    alert('Definições carregadas nos campos. Revê-as e carrega em Guardar para aplicar. O ficheiro foi lido localmente; não foi enviado.');
+  } catch (e) {
+    alert('Não foi possível importar: ' + String(e.message || e));
+  } finally {
+    $('ficheiroCfg').value = '';
+  }
+};
 $('guardar').onclick = () => {
   cfg.worker = $('cWorker').value.trim(); cfg.modelo = $('cModelo').value;
   cfg.repo = $('cRepo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/+$/, '');
