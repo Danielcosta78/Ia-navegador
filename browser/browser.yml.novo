@@ -19,6 +19,10 @@ on:
         description: Controlo manual (true ou false)
         required: false
         default: 'false'
+      h:
+        description: SHA-256 da chave de controlo
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -32,6 +36,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # enquanto testas: o modo manual usa o código da branch controlo-manual
+          ref: ${{ inputs.manual == 'true' && 'controlo-manual' || github.sha }}
 
       - uses: actions/setup-node@v4
         with:
@@ -55,7 +61,7 @@ jobs:
           URL: ${{ inputs.url }}
           SCRIPT_B64: ${{ inputs.script }}
           MANUAL: ${{ inputs.manual }}
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          H: ${{ inputs.h }}
 
       # O token automático do GitHub só é usado aqui, para guardar o resultado
       - name: Guardar resultado
