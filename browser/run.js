@@ -129,23 +129,43 @@ function atender(req, res) {
   res.writeHead(404, cab); res.end();
 }
 
+async function esperarControlo(link) {
+  const limite = Date.now() + 50000;
+  let ultimoErro = 'o endereço ainda não respondeu';
+  while (Date.now() < limite) {
+    try {
+      const r = await fetch(link, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+      const html = await r.text();
+      if (r.status === 200 && html.includes('<title>Controlo do browser</title>')) return;
+      ultimoErro = 'resposta HTTP ' + r.status + ' sem a página de controlo';
+    } catch (e) { ultimoErro = String(e.message || e).slice(0, 160); }
+    await new Promise((res) => setTimeout(res, 2000));
+  }
+  throw new Error('O túnel Cloudflare não conseguiu carregar a página de controlo (' + ultimoErro + ').');
+}
+
 function abrirControlo() {
   if (!servidorP) servidorP = new Promise((ok, no) => {
+    let resolvido = false, anunciado = false;
     srv = http.createServer(atender);
     srv.listen(0, '127.0.0.1', () => {
       const porta = srv.address().port;
       tunel = spawn('/tmp/cloudflared', ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', 'http://127.0.0.1:' + porta],
         { stdio: ['ignore', 'pipe', 'pipe'] });
-      let pronto = false;
       const ler = (b) => {
         const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(String(b));
-        if (m && !pronto) { pronto = true; setTimeout(() => ok(m[0] + '/c/' + TOKEN + '/'), 3000); }
+        if (m && !anunciado) {
+          anunciado = true;
+          const link = m[0] + '/c/' + TOKEN + '/';
+          esperarControlo(link).then(() => { if (!resolvido) { resolvido = true; ok(link); } })
+            .catch((e) => { if (!resolvido) { resolvido = true; no(e); } });
+        }
       };
       tunel.stdout.on('data', ler);
       tunel.stderr.on('data', ler);
-      tunel.on('error', (e) => no(new Error('Não consegui iniciar o túnel: ' + e.message)));
-      tunel.on('exit', () => { if (!pronto) no(new Error('O túnel fechou antes de ficar pronto.')); });
-      setTimeout(() => { if (!pronto) no(new Error('O túnel demorou mais de 45 segundos.')); }, 45000);
+      tunel.on('error', (e) => { if (!resolvido) { resolvido = true; no(new Error('Não consegui iniciar o túnel: ' + e.message)); } });
+      tunel.on('exit', () => { if (!resolvido) { resolvido = true; no(new Error('O túnel fechou antes de ficar pronto.')); } });
+      setTimeout(() => { if (!resolvido) { resolvido = true; no(new Error('O túnel demorou mais de 60 segundos a disponibilizar a página de controlo.')); } }, 60000);
     });
   });
   return servidorP;

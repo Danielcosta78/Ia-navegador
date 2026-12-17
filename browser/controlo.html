@@ -8,8 +8,8 @@
 <style>
 :root{--bg:#0c0e13;--panel:#12151c;--card:#171b24;--line:#252a36;--txt:#e9ecf2;--dim:#8a93a6;--acc:#f6821f}
 *{box-sizing:border-box;margin:0}
-body{background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100dvh}
-header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:6px;padding:8px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+body{background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100dvh;display:flex;flex-direction:column}
+header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
 #url{flex:1;min-width:0;font-size:12.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 button,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
 button{cursor:pointer}
@@ -18,8 +18,8 @@ input{flex:1;min-width:0;outline:none}
 input:focus{border-color:var(--acc)}
 #aviso{padding:10px 12px;background:#f6821f22;border-bottom:1px solid var(--line);font-size:13.5px}
 #aviso:empty{display:none}
-#vista{background:#000}
-#v{display:block;width:100%;height:auto;touch-action:manipulation}
+#vista{flex:1;min-height:28vh;background:#000;display:flex;align-items:center;justify-content:center}
+#v{display:block;width:100%;height:auto;max-height:calc(100dvh - 230px);object-fit:contain;touch-action:manipulation}
 .barra{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--line);background:var(--panel)}
 .barra button{flex:1}
 body.ia button,body.ia input{opacity:.45;pointer-events:none}
@@ -43,6 +43,7 @@ const chave = new URLSearchParams(location.hash.slice(1)).get('k') || '';
 history.replaceState(null, '', location.pathname + location.search);
 let humano = false, falhas = 0, acabou = false, ocupado = false;
 function aviso(t) { $('aviso').textContent = t || ''; }
+aviso('A ligar ao browser remoto…');
 async function atualizar() {
   if (ocupado || acabou) return;
   ocupado = true;
@@ -59,7 +60,9 @@ async function atualizar() {
     document.body.classList.toggle('ia', !humano);
     aviso(humano ? '' : 'A IA está a trabalhar. Se precisar de ti outra vez, recebes novo aviso.');
   } catch {
-    if (++falhas >= 6) { acabou = true; aviso('Sessão terminada. Já podes fechar esta página.'); }
+    falhas++;
+    if (falhas >= 60) { acabou = true; aviso('Não foi possível ligar ao browser após várias tentativas. Fecha esta página e inicia novamente o controlo.'); }
+    else if (falhas === 1 || falhas % 6 === 0) aviso('A ligar ao browser remoto… tentativa ' + falhas + '.');
   }
   ocupado = false;
 }

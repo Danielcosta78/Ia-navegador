@@ -320,9 +320,19 @@ function gh(caminho, accept, opcoes = {}) {
 }
 function mostrar(d, blob) {
   $('url').textContent = d.url || '';
+  if (/^https?:\/\//i.test(d.url || '')) por('ultimaUrl', d.url.slice(0, 2048));
   if (!blob) return;
   const img = new Image(); img.src = URL.createObjectURL(blob); img.alt = 'Ecrã do browser';
   $('vista').className = 'cheio'; $('vista').replaceChildren(img);
+}
+function urlAtualBrowser() {
+  for (const valor of [$('url').textContent.trim(), ler('ultimaUrl')]) {
+    try {
+      const u = new URL(valor);
+      if ((u.protocol === 'http:' || u.protocol === 'https:') && u.href !== 'about:blank') return u.href;
+    } catch {}
+  }
+  return '';
 }
 // O browser ainda está a correr? (por exemplo à espera de ti num captcha)
 async function aCorrer(id) {
@@ -545,13 +555,13 @@ $('novo').onclick = () => {
 $('ctrlBtn').onclick = async () => {
   if (ativo) { add('erro', 'Pára primeiro a tarefa que está a correr.'); return; }
   if (!cfg.token || !cfg.repo) { abrirCfg(); return; }
-  const url = prompt('Que endereço queres abrir? (vazio = página em branco)', '');
-  if (url === null) return;
+  const url = urlAtualBrowser();
+  if (!url) { add('erro', 'Ainda não há uma página aberta para assumir. Abre primeiro uma página no browser da IA; depois toca em Controlo.'); return; }
   const meu = ++turno;
   ativo = true; botao();
-  addPasso('pointer', 'A iniciar o browser. O link seguro para o controlo aparecerá nesta conversa quando estiver pronto.');
+  addPasso('pointer', 'A reabrir a última página do browser remoto para controlo. O link seguro aparecerá nesta conversa quando estiver pronto.');
   try {
-    const r = await correrNavegador(url.trim(), '', meu, { manual: true });
+    const r = await correrNavegador(url, '', meu, { manual: true });
     if (r && meu === turno) {
       mostrar(r.data, r.blob);
       if (r.data.error) add('erro', r.data.error); else addPasso('pointer', 'Controlo devolvido.');
