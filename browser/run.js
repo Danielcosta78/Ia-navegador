@@ -165,16 +165,53 @@ function atender(req, res) {
   res.writeHead(404, cab); res.end();
 }
 
+async function dnsPublicoDisponivel(host) {
+  const resolvedores = ['https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve'];
+  const respostas = await Promise.all(resolvedores.map(async (endpoint) => {
+    try {
+      const url = endpoint + '?name=' + encodeURIComponent(host) + '&type=A';
+      const r = await fetch(url, { headers: { Accept: 'application/dns-json' }, cache: 'no-store', signal: AbortSignal.timeout(6000) });
+      if (!r.ok) return false;
+      const d = await r.json();
+      return d.Status === 0 && Array.isArray(d.Answer) && d.Answer.some((a) => a && (a.type === 1 || a.type === 28));
+    } catch { return false; }
+  }));
+  return respostas.every(Boolean);
+}
+
 function abrirControlo() {
   if (!servidorP) servidorP = new Promise((ok, no) => {
     let resolvido = false, anunciado = false;
     let cloudflaredLog = '';
+    let timerAnuncio = null, timerDns = null, urlTunel = '';
+    const terminar = (erro) => {
+      if (resolvido) return;
+      resolvido = true;
+      clearTimeout(timerAnuncio);
+      clearTimeout(timerDns);
+      if (erro) no(erro);
+      else ok(urlTunel + '/c/' + TOKEN + '/');
+    };
     srv = http.createServer(atender);
     srv.listen(0, '127.0.0.1', () => {
       const porta = srv.address().port;
       tunel = spawn('/tmp/cloudflared', ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', 'http://127.0.0.1:' + porta],
         { stdio: ['ignore', 'pipe', 'pipe'] });
-      let urlTunel = '', registado = false;
+      let registado = false, inicioDns = 0;
+      const verificarDns = async () => {
+        if (resolvido) return;
+        let disponivel = false;
+        try { disponivel = await dnsPublicoDisponivel(new URL(urlTunel).hostname); } catch {}
+        if (resolvido) return;
+        if (disponivel) {
+          // Aguardar um pequeno intervalo depois de a resolução pública aparecer.
+          timerDns = setTimeout(() => terminar(), 5000);
+        } else if (Date.now() - inicioDns >= 120000) {
+          terminar(new Error('O cloudflared anunciou um endereço, mas o hostname não foi confirmado em DNS público após 2 minutos. O link não foi publicado; tenta iniciar novamente.'));
+        } else {
+          timerDns = setTimeout(verificarDns, 5000);
+        }
+      };
       const ler = (b) => {
         cloudflaredLog = (cloudflaredLog + String(b)).slice(-3000);
         const m = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/.exec(cloudflaredLog);
@@ -182,17 +219,16 @@ function abrirControlo() {
         if (/Registered tunnel connection/.test(cloudflaredLog)) registado = true;
         if (urlTunel && registado && !anunciado) {
           anunciado = true;
-          // margem para o DNS propagar antes de o telemóvel o consultar
-          setTimeout(() => {
-            if (!resolvido) { resolvido = true; ok(urlTunel + '/c/' + TOKEN + '/'); }
-          }, 15000);
+          clearTimeout(timerAnuncio);
+          inicioDns = Date.now();
+          void verificarDns();
         }
       };
       tunel.stdout.on('data', ler);
       tunel.stderr.on('data', ler);
-      tunel.on('error', (e) => { if (!resolvido) { resolvido = true; no(new Error('Não consegui iniciar o túnel: ' + e.message)); } });
-      tunel.on('exit', (code, signal) => { if (!resolvido) { resolvido = true; no(new Error('O túnel fechou antes de ficar pronto (código ' + code + ', sinal ' + signal + '). ' + cloudflaredLog.trim())); } });
-      setTimeout(() => { if (!resolvido) { resolvido = true; no(new Error('O cloudflared não anunciou um endereço após 2 minutos. ' + cloudflaredLog.trim())); } }, 120000);
+      tunel.on('error', (e) => terminar(new Error('Não consegui iniciar o túnel: ' + e.message)));
+      tunel.on('exit', (code, signal) => terminar(new Error('O túnel fechou antes de ficar pronto (código ' + code + ', sinal ' + signal + '). ' + cloudflaredLog.trim())));
+      timerAnuncio = setTimeout(() => terminar(new Error('O cloudflared não anunciou e registou um endereço após 2 minutos. ' + cloudflaredLog.trim())), 120000);
     });
   });
   return servidorP;
