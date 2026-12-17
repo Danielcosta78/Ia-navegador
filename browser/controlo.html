@@ -48,9 +48,17 @@ async function atualizar() {
   if (ocupado || acabou) return;
   ocupado = true;
   try {
-    if (!/^[a-f0-9]{64}$/.test(chave)) throw new Error('Abre o controlo pelo botão seguro apresentado na aplicação.');
+    if (!/^[a-f0-9]{64}$/.test(chave)) {
+      acabou = true;
+      throw new Error('A chave segura não chegou nesta página. Volta à aplicação e abre o controlo pelo botão apresentado; não copies nem edites o endereço.');
+    }
     const r = await fetch('shot?' + Date.now(), { cache: 'no-store', headers: { 'X-S': chave } });
-    if (!r.ok) throw new Error('sem imagem');
+    if (!r.ok) {
+      if (r.status === 401) throw new Error('A chave segura do link foi rejeitada. Volta à aplicação e abre novamente pelo botão de controlo.');
+      if (r.status === 404) throw new Error('O caminho de controlo não foi encontrado. Fecha esta página e pede um novo link na aplicação.');
+      if (r.status === 503) throw new Error('O túnel chegou ao browser, mas ainda não há imagem disponível. Tenta novamente.');
+      throw new Error('O túnel respondeu com HTTP ' + r.status + ' ao pedir a imagem.');
+    }
     falhas = 0;
     humano = r.headers.get('x-modo') === 'humano';
     $('url').textContent = decodeURIComponent(r.headers.get('x-url') || '');
@@ -59,10 +67,13 @@ async function atualizar() {
     if (antigo.startsWith('blob:')) URL.revokeObjectURL(antigo);
     document.body.classList.toggle('ia', !humano);
     aviso(humano ? '' : 'A IA está a trabalhar. Se precisar de ti outra vez, recebes novo aviso.');
-  } catch {
+  } catch (e) {
     falhas++;
-    if (falhas >= 60) { acabou = true; aviso('Não foi possível ligar ao browser após várias tentativas. Fecha esta página e inicia novamente o controlo.'); }
-    else if (falhas === 1 || falhas % 6 === 0) aviso('A ligar ao browser remoto… tentativa ' + falhas + '.');
+    const mensagem = e && e.name === 'TypeError'
+      ? 'Falha de rede ao contactar o túnel Cloudflare. Verifica a ligação à internet ou abre o link num browser externo.'
+      : String(e && e.message ? e.message : 'Falha ao pedir a imagem do browser.');
+    if (falhas >= 60) { acabou = true; aviso('Não foi possível ligar ao browser após várias tentativas. ' + mensagem); }
+    else if (falhas === 1 || falhas % 6 === 0) aviso(mensagem + ' (tentativa ' + falhas + ')');
   }
   ocupado = false;
 }

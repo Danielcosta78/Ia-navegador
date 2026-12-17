@@ -23,7 +23,8 @@ const TARGET = RAW_TARGET && !/^[a-z][a-z0-9+.-]*:\/\//i.test(RAW_TARGET.trim())
 // ───── Controlo manual: tu assumes o browser quando a IA não consegue passar ─────
 const TOKEN = crypto.randomBytes(18).toString('hex');
 let browser, page, atual;
-let humano = false, devolvido = false, viu = false, ultimoPing = 0, pausaMs = 0, pausaAtiva = 0;
+let humano = false, devolvido = false, viu = false, paginaControloAberta = false, chaveControloRejeitada = false;
+let ultimoPing = 0, pausaMs = 0, pausaAtiva = 0;
 let servidorP = null, tunel = null, srv = null, fotoP = null;
 let credencialPendente = null;
 const segredos = [];
@@ -109,10 +110,14 @@ function atender(req, res) {
   if (req.method === 'OPTIONS' && rota === 'credenciais') { res.writeHead(204, { ...cab, ...cors }); return res.end(); }
   const json = (c, o) => { res.writeHead(c, { ...cab, ...(rota === 'credenciais' ? cors : {}), 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (req.method === 'GET' && rota === '') {
+    paginaControloAberta = true;
     res.writeHead(200, { ...cab, 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(fs.readFileSync(__dirname + '/controlo.html'));
   }
-  if (!chaveCerta(req)) return json(401, { erro: 'chave inválida' });
+  if (!chaveCerta(req)) {
+    if (req.method === 'GET' && rota === 'shot') chaveControloRejeitada = true;
+    return json(401, { erro: 'chave inválida' });
+  }
   ultimoPing = Date.now();
   if (req.method === 'GET' && rota === 'shot') {
     viu = true;
@@ -238,6 +243,14 @@ async function avisar(motivo, link) {
 }
 
 // Pára o script, avisa a app e espera que devolvas o controlo (máx. 20 min)
+function motivoLinkSemImagem() {
+  if (chaveControloRejeitada)
+    return 'a página de controlo abriu, mas a chave segura do link foi rejeitada. Volta à aplicação e abre o link pelo botão apresentado, sem editar nem copiar o endereço.';
+  if (paginaControloAberta)
+    return 'a página de controlo abriu, mas o telemóvel não pediu a imagem do browser. O JavaScript da página ou a ligação ao túnel poderá ter sido bloqueada.';
+  return 'nenhum pedido chegou à página de controlo. O link pode não ter sido aberto ou a ligação ao túnel pode ter sido bloqueada antes de chegar ao runner.';
+}
+
 async function pedirAjuda(motivo = 'Preciso de ajuda') {
   if (!CHAVE_H)
     throw new Error('Controlo manual indisponível: a app não enviou a chave. Atualiza a app (index.html) e o workflow.');
@@ -246,7 +259,8 @@ async function pedirAjuda(motivo = 'Preciso de ajuda') {
   try {
     const link = await abrirControlo();
     const t0 = Date.now();
-    devolvido = false; viu = false; ultimoPing = Date.now(); humano = true;
+    devolvido = false; viu = false; paginaControloAberta = false; chaveControloRejeitada = false;
+    ultimoPing = Date.now(); humano = true;
     try {
       await avisar(motivo, link);
       const fim = await new Promise((res) => {
@@ -255,7 +269,7 @@ async function pedirAjuda(motivo = 'Preciso de ajuda') {
           let r = '';
           if (devolvido) r = 'ok';
           else if (agora - t0 > 20 * 60 * 1000) r = 'passaram 20 minutos';
-          else if (!viu && agora - t0 > 10 * 60 * 1000) r = 'ninguém abriu o link em 10 minutos';
+          else if (!viu && agora - t0 > 10 * 60 * 1000) r = motivoLinkSemImagem();
           else if (viu && agora - ultimoPing > 4 * 60 * 1000) r = 'a página de controlo foi fechada';
           if (r) { clearInterval(iv); res(r); }
         }, 1000);
@@ -426,6 +440,11 @@ async function seBloqueado() {
       Array.isArray(valor) ? valor.map(ocultar) : valor && typeof valor === 'object' ? Object.fromEntries(Object.entries(valor).map(([k, v]) => [k, ocultar(v)])) : valor;
     for (const k of Object.keys(result)) result[k] = ocultar(result[k]);
   }
+  if (MODO_MANUAL) result.controloManual = {
+    paginaAberta: paginaControloAberta,
+    chaveRejeitada: chaveControloRejeitada,
+    pedidoImagemAutenticado: viu,
+  };
   fs.writeFileSync(`/tmp/out/${TASK_ID}.json`, JSON.stringify(result));
   process.exit(0);
 })();
