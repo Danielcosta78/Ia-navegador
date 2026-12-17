@@ -160,27 +160,6 @@ function atender(req, res) {
   res.writeHead(404, cab); res.end();
 }
 
-async function esperarControlo(link) {
-  // Quick Tunnel DNS publication is currently delayed by several minutes for some hostnames.
-  const limite = Date.now() + 8 * 60 * 1000;
-  let ultimoErro = 'o endereço ainda não respondeu';
-  let tentativa = 0;
-  while (Date.now() < limite) {
-    try {
-      const r = await fetch(link, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
-      const html = await r.text();
-      if (r.status === 200 && html.includes('<title>Controlo do browser</title>')) return;
-      ultimoErro = 'resposta HTTP ' + r.status + ' sem a página de controlo';
-    } catch (e) {
-      ultimoErro = e.cause?.code === 'ENOTFOUND' || e.code === 'ENOTFOUND'
-        ? 'DNS ENOTFOUND: o hostname Quick Tunnel ainda não foi publicado' : String(e.cause?.message || e.message || e).slice(0, 160);
-    }
-    tentativa++;
-    await new Promise((res) => setTimeout(res, Math.min(5000, 1000 * Math.ceil(tentativa / 2))));
-  }
-  throw new Error('O túnel Cloudflare não ficou acessível após 8 minutos (' + ultimoErro + '). O DNS de Quick Tunnels pode estar atrasado na Cloudflare; tenta novamente ou usa um named tunnel com domínio próprio.');
-}
-
 function abrirControlo() {
   if (!servidorP) servidorP = new Promise((ok, no) => {
     let resolvido = false, anunciado = false;
@@ -197,25 +176,16 @@ function abrirControlo() {
         if (m && !anunciado) {
           anunciado = true;
           const link = m[0] + '/c/' + TOKEN + '/';
-          // O DNS do runner pode demorar mais do que o do telemóvel (cache negativa).
-          // Espera no máximo 20 s pelo teste local e envia o link de qualquer forma;
-          // o teste continua em segundo plano só para o log.
-          const teste = esperarControlo(link);
-          teste.catch((e) => registar('Teste do túnel no runner: ' + e.message));
-          const prazo = new Promise((res) => setTimeout(() => res('prazo'), 20000));
-          Promise.race([teste.then(() => 'ok'), prazo])
-            .then((r) => {
-              if (r === 'prazo') registar('Link enviado sem confirmação do runner (DNS ainda não resolvia ao fim de 20 s).');
-              if (!resolvido) { resolvido = true; ok(link); }
-            })
-            .catch((e) => { if (!resolvido) { resolvido = true; no(new Error(e.message + (cloudflaredLog ? ' cloudflared: ' + cloudflaredLog.trim() : ''))); } });
+          // O DNS do runner pode ter cache negativo mesmo quando o telemóvel já resolve.
+          // Devolve o URL imediatamente; não o bloqueies à espera de um fetch neste runner.
+          if (!resolvido) { resolvido = true; ok(link); }
         }
       };
       tunel.stdout.on('data', ler);
       tunel.stderr.on('data', ler);
       tunel.on('error', (e) => { if (!resolvido) { resolvido = true; no(new Error('Não consegui iniciar o túnel: ' + e.message)); } });
       tunel.on('exit', (code, signal) => { if (!resolvido) { resolvido = true; no(new Error('O túnel fechou antes de ficar pronto (código ' + code + ', sinal ' + signal + '). ' + cloudflaredLog.trim())); } });
-      setTimeout(() => { if (!resolvido) { resolvido = true; no(new Error('O túnel demorou mais de 8 minutos a disponibilizar a página de controlo. ' + cloudflaredLog.trim())); } }, 510000);
+      setTimeout(() => { if (!resolvido) { resolvido = true; no(new Error('O cloudflared não anunciou um endereço após 2 minutos. ' + cloudflaredLog.trim())); } }, 120000);
     });
   });
   return servidorP;
