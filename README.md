@@ -17,9 +17,9 @@ A app guarda localmente neste dispositivo as últimas 100 mensagens visíveis da
 
 Durante uma pausa manual, o runner publica uma imagem JPEG reduzida e o estado em `results/<id>.jpg` e `results/<id>.json`. A app consulta o estado e envia eventos para `results/<id>.control.json`; o runner lê e executa os eventos. A atualização é periódica, por isso a interação pode ter alguns segundos de atraso. O botão **Devolver à IA** termina a pausa manual.
 
-Os comandos, incluindo texto introduzido e credenciais, são cifrados no dispositivo com uma chave pública temporária do runner antes de serem escritos no GitHub. A chave privada só existe na memória do runner. O workflow remove o ficheiro de comandos no fim da execução e mantém apenas os resultados mais recentes na branch.
+Os comandos, incluindo texto introduzido e credenciais, são cifrados no dispositivo com uma chave pública temporária do runner antes de serem escritos no GitHub. A chave privada só existe na memória do runner. O workflow remove o ficheiro de comandos no fim da execução e conserva os 10 resultados mais recentes na branch `results`.
 
-As imagens são temporárias no estado atual da branch `results` e são removidas no fim quando não há imagem final. Como acontece com qualquer ficheiro versionado por commits, imagens anteriormente publicadas podem continuar acessíveis no histórico Git da branch. Não uses este repositório para controlo de páginas cujo conteúdo não queiras deixar nesse histórico.
+No fim da execução, o workflow compacta o histórico Git da branch `results` para que as imagens antigas deixem de estar ligadas ao histórico ativo. A compactação é adiada se houver outra execução do browser em fila ou ativa; uma execução posterior tentará novamente. O GitHub pode demorar a libertar fisicamente o espaço dos commits antigos. Não uses este repositório para controlo de páginas cujo conteúdo não queiras publicar no GitHub.
 
 ## Segurança e limites
 
