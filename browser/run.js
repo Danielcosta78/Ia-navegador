@@ -169,16 +169,18 @@ function abrirControlo() {
       const porta = srv.address().port;
       tunel = spawn('/tmp/cloudflared', ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', 'http://127.0.0.1:' + porta],
         { stdio: ['ignore', 'pipe', 'pipe'] });
+      let urlTunel = '', registado = false;
       const ler = (b) => {
-        const texto = String(b);
-        cloudflaredLog = (cloudflaredLog + texto).slice(-3000);
-        const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(texto);
-        if (m && !anunciado) {
+        cloudflaredLog = (cloudflaredLog + String(b)).slice(-3000);
+        const m = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/.exec(cloudflaredLog);
+        if (m && !urlTunel) urlTunel = m[0];
+        if (/Registered tunnel connection/.test(cloudflaredLog)) registado = true;
+        if (urlTunel && registado && !anunciado) {
           anunciado = true;
-          const link = m[0] + '/c/' + TOKEN + '/';
-          // O DNS do runner pode ter cache negativo mesmo quando o telemóvel já resolve.
-          // Devolve o URL imediatamente; não o bloqueies à espera de um fetch neste runner.
-          if (!resolvido) { resolvido = true; ok(link); }
+          // margem para o DNS propagar antes de o telemóvel o consultar
+          setTimeout(() => {
+            if (!resolvido) { resolvido = true; ok(urlTunel + '/c/' + TOKEN + '/'); }
+          }, 15000);
         }
       };
       tunel.stdout.on('data', ler);
