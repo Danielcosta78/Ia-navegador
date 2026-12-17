@@ -11,7 +11,7 @@ A app controla um browser Chrome executado no GitHub Actions. A interface de IA 
 
 ## Histórico da conversa
 
-A app guarda localmente neste dispositivo as últimas 100 mensagens visíveis da conversa e restaura-as ao reabrir. O histórico não é enviado para o GitHub; escolher **Novo** apaga-o. A app restaura o contexto textual, mas não retoma automaticamente uma tarefa ou confirmação que estivesse em curso.
+A app guarda localmente neste dispositivo as últimas 100 mensagens visíveis da conversa e restaura-as ao reabrir. O histórico não é enviado para o GitHub. Para tarefas novas do browser, também guarda localmente o ID da execução e volta a ligar ao mesmo workflow ao reabrir, apresentando o resultado quando terminar; não volta a lançar a tarefa. Confirmações pendentes da IA não são retomadas automaticamente. **Novo** apaga a conversa e a referência local de retoma, mas não cancela um workflow já iniciado no GitHub.
 
 ## Canal GitHub
 

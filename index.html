@@ -230,6 +230,24 @@ let chaveCofre = null, entradasCofre = null, salCofre = '';
 let inicio = 0;
 const CHAVE_CONVERSA = 'agw_conversa_v1', MAX_MENSAGENS_GUARDADAS = 100;
 let conversaGuardada = [], aRestaurarConversa = false;
+const CHAVE_TAREFA_BROWSER = 'agw_tarefa_browser_v1';
+
+function guardarTarefaBrowser(tarefa) {
+  try { localStorage.setItem(CHAVE_TAREFA_BROWSER, JSON.stringify(tarefa)); }
+  catch { throw new Error('Não foi possível guardar a referência da tarefa neste navegador.'); }
+}
+function lerTarefaBrowser() {
+  try {
+    const t = JSON.parse(localStorage.getItem(CHAVE_TAREFA_BROWSER) || 'null');
+    return t && /^[a-z0-9]{6,40}$/.test(t.id) ? t : null;
+  } catch { return null; }
+}
+function limparTarefaBrowser(id = '') {
+  try {
+    const atual = JSON.parse(localStorage.getItem(CHAVE_TAREFA_BROWSER) || 'null');
+    if (!id || atual?.id === id) localStorage.removeItem(CHAVE_TAREFA_BROWSER);
+  } catch { try { localStorage.removeItem(CHAVE_TAREFA_BROWSER); } catch {} }
+}
 
 function guardarConversa() {
   if (aRestaurarConversa) return;
@@ -337,7 +355,7 @@ function carregarConversa() {
     aRestaurarConversa = false;
     msgs = [{ role: 'system', content: SISTEMA }, ...conversaGuardada.map(x => ({ role: x.role, content: x.text }))];
     inicio = msgs.length;
-    addPasso('clock', 'Conversa anterior restaurada neste dispositivo. As tarefas em curso não são retomadas automaticamente.');
+    addPasso('clock', 'Conversa anterior restaurada neste dispositivo.');
   } catch {
     aRestaurarConversa = false; conversaGuardada = [];
     try { localStorage.removeItem(CHAVE_CONVERSA); } catch {}
@@ -465,13 +483,20 @@ async function enviarCredencialAoBrowser(id, pubKey, pedido) {
     else addPasso('pointer', 'Credencial cifrada enviada ao browser temporário para ' + pedido.host + '.');
   } catch (e) { add('erro', 'Não foi possível enviar a credencial ao browser: ' + e.message); }
 }
-async function correrNavegador(url, script, meu, extra = {}) {
+async function correrNavegador(url, script, meu, extra = {}, idRetomar = '') {
   if (!cfg.token || !cfg.repo) throw new Error('Falta configurar o token do GitHub e o repositório em Definições.');
   if (!ramo) ramo = 'controlo-manual';
-  const id = Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(15)), b => b.toString(16).padStart(2, '0')).join('');
-  const d = await gh('/repos/' + cfg.repo + '/actions/workflows/browser.yml/dispatches', null, {
-    method: 'POST', body: JSON.stringify({ ref: ramo, inputs: { task_id: id, url, script: script ? b64(script) : '', manual: extra.manual ? 'true' : 'false' } }) });
-  if (d.status !== 204) throw new Error('O GitHub não iniciou o browser (' + d.status + '). Confirma o workflow e as permissões Actions: Read and write. ' + (await d.text()).slice(0, 200));
+  if (!idRetomar && lerTarefaBrowser()) throw new Error('Há uma tarefa anterior por recuperar. Atualiza a app para voltar a ligar-lhe ou escolhe Novo para a descartar.');
+  const id = idRetomar || Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(15)), b => b.toString(16).padStart(2, '0')).join('');
+  if (!idRetomar) {
+    guardarTarefaBrowser({ id, startedAt: Date.now(), manual: !!extra.manual, repo: cfg.repo });
+    const d = await gh('/repos/' + cfg.repo + '/actions/workflows/browser.yml/dispatches', null, {
+      method: 'POST', body: JSON.stringify({ ref: ramo, inputs: { task_id: id, url, script: script ? b64(script) : '', manual: extra.manual ? 'true' : 'false' } }) });
+    if (d.status !== 204) {
+      limparTarefaBrowser(id);
+      throw new Error('O GitHub não iniciou o browser (' + d.status + '). Confirma o workflow e as permissões Actions: Read and write. ' + (await d.text()).slice(0, 200));
+    }
+  }
   const t0 = Date.now(); let limite = 4 * 60 * 1000, ultimoUpdate = 0, urlEstado = apiPathFicheiro('results/' + id + '.json');
   let ultimaCredencial = '';
   while (Date.now() - t0 < limite) {
@@ -514,10 +539,32 @@ async function correrNavegador(url, script, meu, extra = {}) {
       if (s.ok) blob = await s.blob();
     }
     mostrar(data, blob); $('estadoControlo').textContent = '';
+    limparTarefaBrowser(id);
     return { data, blob };
   }
   sessaoBrowser = null; $('controlos').hidden = true;
   throw new Error('O browser excedeu o limite de espera da app. Consulta o separador Actions do repositório.');
+}
+async function retomarTarefaBrowser() {
+  const tarefa = lerTarefaBrowser();
+  if (!tarefa) { limparTarefaBrowser(); return; }
+  if (!cfg.token || !cfg.repo) { addPasso('clock', 'Há uma tarefa de browser guardada, mas falta configurar o token e o repositório GitHub para voltar a ligar-lhe.'); return; }
+  if (tarefa.repo && tarefa.repo.toLowerCase() !== cfg.repo.toLowerCase()) {
+    addPasso('clock', 'Há uma tarefa de browser guardada para ' + tarefa.repo + '. Restaura esse repositório nas Definições para recuperar o resultado.'); return;
+  }
+  const meu = ++turno;
+  ativo = true; botao();
+  addPasso('clock', 'A voltar a ligar à tarefa que continuou em segundo plano; não será iniciada outra execução.');
+  try {
+    const r = await correrNavegador('', '', meu, {}, tarefa.id);
+    if (!r || meu !== turno) return;
+    mostrar(r.data, r.blob);
+    addMd('A tarefa terminou em segundo plano. Resultado recuperado:\n\n' + resumo(r.data));
+  } catch (e) {
+    if (meu === turno) add('erro', 'Não foi possível recuperar a tarefa do browser: ' + e.message + ' A referência fica guardada para tentares novamente.');
+  } finally {
+    if (meu === turno) { ativo = false; botao(); }
+  }
 }
 async function aCorrer(id) {
   try {
@@ -661,6 +708,7 @@ $('txt').onkeydown = ev => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preven
 $('novo').onclick = () => {
   parar(); msgs = []; conversaGuardada = []; $('chat').replaceChildren();
   try { localStorage.removeItem(CHAVE_CONVERSA); } catch {}
+  limparTarefaBrowser();
   $('vista').className = ''; $('vista').innerHTML = VAZIO;
 };
 // Assumir o controlo do browser quando quiseres (sem a IA)
@@ -924,6 +972,7 @@ $('aGuardar').onclick = async () => {
   if (ok) $('aPedido').value = '';
 };
 addEventListener('input', () => ultimoUso = Date.now(), true);
+setTimeout(() => { void retomarTarefaBrowser(); }, 0);
 </script>
 </body>
 </html>
