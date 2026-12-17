@@ -30,14 +30,36 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    # 30 min: dá tempo a resolver um captcha ou a usar o controlo manual
-    timeout-minutes: 30
+    # Inclui a publicação do túnel e a janela de controlo manual
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           # enquanto testas: o modo manual usa o código da branch controlo-manual
           ref: ${{ inputs.manual == 'true' && 'controlo-manual' || github.sha }}
+
+      - name: Preparar branch results para avisos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          BASE_SHA="$(git rev-parse HEAD)"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          if git -c http.https://github.com/.extraheader="$AUTH_HEADER" ls-remote --exit-code --heads origin results >/dev/null 2>&1; then
+            echo "A branch results já existe."
+          else
+            git checkout --orphan results
+            git rm -rf . >/dev/null 2>&1 || true
+            mkdir -p results links
+            touch results/.gitkeep links/.gitkeep
+            git add results/.gitkeep links/.gitkeep
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "inicializar branch results"
+            if ! git -c http.https://github.com/.extraheader="$AUTH_HEADER" push origin results; then
+              if ! git -c http.https://github.com/.extraheader="$AUTH_HEADER" ls-remote --exit-code --heads origin results >/dev/null 2>&1; then exit 1; fi
+            fi
+            git checkout --detach "$BASE_SHA"
+          fi
 
       - uses: actions/setup-node@v4
         with:
@@ -62,6 +84,7 @@ jobs:
           SCRIPT_B64: ${{ inputs.script }}
           MANUAL: ${{ inputs.manual }}
           H: ${{ inputs.h }}
+          GH_TOKEN: ${{ github.token }}
 
       # O token automático do GitHub só é usado aqui, para guardar o resultado
       - name: Guardar resultado
@@ -80,13 +103,15 @@ jobs:
             git checkout --orphan results
             git rm -rf . >/dev/null 2>&1 || true
           fi
-          mkdir -p results
+          mkdir -p results links
           cp /tmp/out/* results/ 2>/dev/null || true
+          rm -f "links/${TASK_ID}.json"
           # manter só os últimos 50 resultados
           for f in $(ls results/*.json 2>/dev/null | sort | head -n -50); do
             rm -f "$f" "${f%.json}.jpg"
           done
-          git add results
+          for f in $(ls links/*.json 2>/dev/null | sort | head -n -50); do rm -f "$f"; done
+          git add -A results links
           git commit -m "resultado ${TASK_ID}" || exit 0
           for i in 1 2 3 4 5; do
             git push origin results && exit 0

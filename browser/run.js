@@ -5,6 +5,10 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 
 const { TASK_ID, URL: RAW_TARGET, SCRIPT_B64, MANUAL, H } = process.env;
+const GH_TOKEN = (process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '').trim();
+const GH_REPOSITORY = (process.env.GITHUB_REPOSITORY || '').trim();
+delete process.env.GH_TOKEN;
+delete process.env.GITHUB_TOKEN;
 // H = SHA-256 da chave que a app gerou para esta tarefa. A chave em si nunca chega aqui:
 // só quem abrir o link a partir da app a conhece, e é o que dá acesso ao controlo.
 const CHAVE_H = /^[a-f0-9]{64}$/.test(H || '') ? H : '';
@@ -207,14 +211,48 @@ function abrirControlo() {
   return servidorP;
 }
 
-// Envia o endereço do túnel para a app (que está à espera). Não leva a chave: a app é que a junta
+// Publica avisos na branch results; a chave de controlo nunca é guardada no GitHub.
 async function avisar(motivo, link) {
-  const r = await fetch('https://ntfy.sh/agw-' + TASK_ID, {
-    method: 'POST',
-    headers: { Title: 'Agente Web precisa de ti' },
-    body: link + '\n' + String(motivo).replace(/\s+/g, ' ').slice(0, 200),
-  });
-  if (!r.ok) throw new Error('Não consegui avisar a app (' + r.status + ').');
+  if (!GH_TOKEN || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(GH_REPOSITORY))
+    throw new Error('Não consegui publicar o aviso: falta a autorização temporária do GitHub.');
+  const caminho = `https://api.github.com/repos/${GH_REPOSITORY}/contents/links/${TASK_ID}.json`;
+  const cabecalhos = { Authorization: 'Bearer ' + GH_TOKEN, Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' };
+  const textoMotivo = String(motivo).replace(/\s+/g, ' ').slice(0, 200);
+  const pedidoCredenciais = textoMotivo.startsWith('CREDENCIAIS:');
+  const evento = { id: crypto.randomUUID(), tipo: pedidoCredenciais ? 'credenciais' : 'link', link,
+    motivo: textoMotivo, ...(pedidoCredenciais ? { host: textoMotivo.slice('CREDENCIAIS:'.length).trim().toLowerCase() } : {}),
+    criado: new Date().toISOString() };
+  let ultimoErro = '';
+  for (let tentativa = 0; tentativa < 8; tentativa++) {
+    try {
+      const atual = await fetch(caminho + '?ref=results', { headers: cabecalhos, cache: 'no-store', signal: AbortSignal.timeout(15000) });
+      let sha, eventos = [];
+      if (atual.ok) {
+        const ficheiro = await atual.json();
+        sha = ficheiro.sha;
+        try {
+          const existente = JSON.parse(Buffer.from(ficheiro.content || '', 'base64').toString('utf8'));
+          if (existente.id === TASK_ID && Array.isArray(existente.eventos)) eventos = existente.eventos;
+        } catch {}
+        if (eventos.some((x) => x && x.id === evento.id)) return;
+      } else if (atual.status !== 404) {
+        ultimoErro = 'leitura HTTP ' + atual.status;
+        if (![403, 429, 500, 502, 503, 504].includes(atual.status)) break;
+        if (atual.status === 403) break;
+        await new Promise((r) => setTimeout(r, Math.min(5000, 500 * (2 ** tentativa))));
+        continue;
+      }
+      eventos = [...eventos, evento].slice(-30);
+      const corpo = { message: 'aviso ' + TASK_ID, branch: 'results', content: Buffer.from(JSON.stringify({ id: TASK_ID, versao: 1, eventos })).toString('base64'), ...(sha ? { sha } : {}) };
+      const resposta = await fetch(caminho, { method: 'PUT', headers: cabecalhos, body: JSON.stringify(corpo), cache: 'no-store', signal: AbortSignal.timeout(15000) });
+      if (resposta.ok) return;
+      ultimoErro = 'escrita HTTP ' + resposta.status;
+      if (![404, 409, 422, 429, 500, 502, 503, 504].includes(resposta.status)) break;
+    } catch (e) { ultimoErro = String(e.message || e).slice(0, 160); }
+    await new Promise((r) => setTimeout(r, Math.min(5000, 500 * (2 ** tentativa))));
+  }
+  throw new Error('Não consegui publicar o aviso na branch results (' + ultimoErro + ').');
 }
 
 // Pára o script, avisa a app e espera que devolvas o controlo (máx. 20 min)

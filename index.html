@@ -372,6 +372,26 @@ function mostrarLinkControlo(url) {
   a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'Abrir controlo do browser';
   d.append(texto, a); $('chat').appendChild(d); $('chat').scrollTop = 1e9;
 }
+async function lerAvisosBrowser(id, chave, vistos, linksMostrados) {
+  const r = await gh('/repos/' + cfg.repo + '/contents/links/' + id + '.json?ref=results', 'application/vnd.github.raw+json');
+  if (r.status === 404) return;
+  if (!r.ok) throw new Error('Erro ao ler o aviso do browser (' + r.status + ').');
+  const dado = JSON.parse(await r.text());
+  if (dado.id !== id || !Array.isArray(dado.eventos)) return;
+  const linkValido = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com\/c\/[a-f0-9]{36}\/$/;
+  const hostValido = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+  for (const evento of dado.eventos) {
+    if (!evento || typeof evento.id !== 'string' || vistos.has(evento.id) || !linkValido.test(evento.link || '') ||
+        !['link', 'credenciais'].includes(evento.tipo)) continue;
+    vistos.add(evento.id);
+    if (!linksMostrados.has(evento.link)) {
+      linksMostrados.add(evento.link);
+      mostrarLinkControlo(evento.link + '#k=' + encodeURIComponent(chave));
+    }
+    if (evento.tipo === 'credenciais' && typeof evento.host === 'string' && hostValido.test(evento.host))
+      void enviarCredencialAoBrowser(evento.link, chave, evento.host);
+  }
+}
 async function correrNavegador(url, script, meu, extra = {}) {
   if (!cfg.token || !cfg.repo) throw new Error('Falta configurar o token do GitHub e o repositório em Definições.');
   // Esta app está a ser corrigida e testada na branch explicitamente indicada pelo utilizador.
@@ -379,60 +399,38 @@ async function correrNavegador(url, script, meu, extra = {}) {
   const id = Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(15)), b => b.toString(16).padStart(2, '0')).join('');
   const chave = novaChaveControlo();
   const h = await sha256Hex(chave);
-  let linkRecebido = false;
-  const stream = new EventSource('https://ntfy.sh/agw-' + id + '/sse?since=all');
-  const pedidosCofreVistos = new Set();
-  stream.onmessage = e => {
-    let msg; try { msg = JSON.parse(e.data); } catch { return; }
-    if (msg.event !== 'message' || typeof msg.message !== 'string') return;
-    const linhas = msg.message.split(/\r?\n/);
-    const link = (linhas[0] || '').trim(), motivo = (linhas[1] || '').trim();
-    if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com\/c\/[a-f0-9]{36}\/$/.test(link)) return;
-    if (motivo.startsWith('CREDENCIAIS:')) {
-      const host = motivo.slice('CREDENCIAIS:'.length).trim().toLowerCase();
-      if (!host || pedidosCofreVistos.has(msg.id)) return;
-      pedidosCofreVistos.add(msg.id);
-      void enviarCredencialAoBrowser(link, chave, host);
-      return;
-    }
-    if (linkRecebido) return;
-    linkRecebido = true; stream.close();
-    mostrarLinkControlo(link + '#k=' + encodeURIComponent(chave));
-  };
-  try {
-    const d = await gh('/repos/' + cfg.repo + '/actions/workflows/browser.yml/dispatches', null, {
+  const avisosVistos = new Set(), linksMostrados = new Set();
+  const d = await gh('/repos/' + cfg.repo + '/actions/workflows/browser.yml/dispatches', null, {
       method: 'POST', body: JSON.stringify({ ref: ramo, inputs: {
         task_id: id, url, script: script ? b64(script) : '',
         manual: extra.manual ? 'true' : 'false', h
       } }) });
-    if (d.status !== 204) throw new Error('Falta configurar: o GitHub não iniciou o browser (' + d.status + '). Confirma o workflow e as permissões Actions: Read and write. ' + (await d.text()).slice(0, 200));
-    const t0 = Date.now();
-    let limite = 4 * 60 * 1000, avisou = false;
-    while (Date.now() - t0 < limite) {
-      await new Promise(r => setTimeout(r, 4000));
-      if (meu !== turno) return null;
-      const r = await gh('/repos/' + cfg.repo + '/contents/results/' + id + '.json?ref=results', 'application/vnd.github.raw+json');
-      if (r.status === 404) {
-        // O browser ainda pode estar à espera de controlo manual ou de um captcha
-        if (Date.now() - t0 > limite - 8000 && limite < 38 * 60 * 1000 && await aCorrer(id)) {
-          limite += 60 * 1000;
-          if (!avisou) { avisou = true; addPasso('pointer', 'O browser remoto continua a correr; a configuração do túnel ou o controlo manual podem demorar alguns minutos.'); }
-        }
-        continue;
+  if (d.status !== 204) throw new Error('Falta configurar: o GitHub não iniciou o browser (' + d.status + '). Confirma o workflow e as permissões Actions: Read and write. ' + (await d.text()).slice(0, 200));
+  const t0 = Date.now();
+  let limite = 4 * 60 * 1000, avisou = false;
+  while (Date.now() - t0 < limite) {
+    await new Promise(r => setTimeout(r, 4000));
+    if (meu !== turno) return null;
+    await lerAvisosBrowser(id, chave, avisosVistos, linksMostrados);
+    const r = await gh('/repos/' + cfg.repo + '/contents/results/' + id + '.json?ref=results', 'application/vnd.github.raw+json');
+    if (r.status === 404) {
+      // O browser ainda pode estar à espera de controlo manual ou de um captcha
+      if (Date.now() - t0 > limite - 8000 && limite < 38 * 60 * 1000 && await aCorrer(id)) {
+        limite += 60 * 1000;
+        if (!avisou) { avisou = true; addPasso('pointer', 'O browser remoto continua a correr; a configuração do túnel ou o controlo manual podem demorar alguns minutos.'); }
       }
-      if (!r.ok) throw new Error('Erro a ler o resultado do browser (' + r.status + ').');
-      const data = JSON.parse(await r.text());
-      let blob = null;
-      if (data.screenshot) {
-        const s = await gh('/repos/' + cfg.repo + '/contents/results/' + id + '.jpg?ref=results', 'application/vnd.github.raw+json');
-        if (s.ok) blob = await s.blob();
-      }
-      return { data, blob };
+      continue;
     }
-    throw new Error('O browser excedeu o limite de espera da app. Vê o separador Actions do repositório.');
-  } finally {
-    if (!linkRecebido) stream.close();
+    if (!r.ok) throw new Error('Erro a ler o resultado do browser (' + r.status + ').');
+    const data = JSON.parse(await r.text());
+    let blob = null;
+    if (data.screenshot) {
+      const s = await gh('/repos/' + cfg.repo + '/contents/results/' + id + '.jpg?ref=results', 'application/vnd.github.raw+json');
+      if (s.ok) blob = await s.blob();
+    }
+    return { data, blob };
   }
+  throw new Error('O browser excedeu o limite de espera da app. Vê o separador Actions do repositório.');
 }
 function resumo(d) {
   const el = (d.elementos || []).slice(0, 40).map(e => `${e.tag}${e.type ? ':' + e.type : ''} "${e.nome}"${e.href ? ' → ' + e.href : ''}`).join('\n');
