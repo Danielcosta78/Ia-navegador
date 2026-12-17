@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Navegador no GitHub Actions</title>
+<style>
+  :root { --bg:#0e1116; --card:#171b22; --line:#262c36; --txt:#e6e9ef; --mut:#8b93a1; --acc:#4f8cff; --err:#ff6b6b; --ok:#4ade80; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:20px 16px 60px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.sub { color:var(--mut); margin:0 0 18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:14px; }
+  label { display:block; font-size:13px; color:var(--mut); margin:10px 0 4px; }
+  label:first-child { margin-top:0; }
+  input, textarea { width:100%; background:#0e1116; color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:10px; font:inherit; }
+  textarea { min-height:110px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:13px; resize:vertical; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:11px 16px; font:inherit; font-weight:600; cursor:pointer; width:100%; margin-top:12px; }
+  button:disabled { opacity:.5; cursor:default; }
+  details summary { cursor:pointer; color:var(--mut); font-size:13px; }
+  small { color:var(--mut); }
+  small a { color:var(--acc); }
+  #status { margin:12px 0 0; min-height:22px; }
+  #status.err { color:var(--err); }
+  #status.ok { color:var(--ok); }
+  pre { background:#0e1116; border:1px solid var(--line); border-radius:8px; padding:10px; overflow:auto; white-space:pre-wrap; word-break:break-word; max-height:340px; font-size:12.5px; margin:6px 0 0; }
+  img { max-width:100%; border-radius:8px; border:1px solid var(--line); margin-top:6px; }
+  .k { color:var(--mut); font-size:13px; margin-top:12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Navegador no GitHub Actions</h1>
+  <p class="sub">Abre um Chrome de verdade num runner grátis do GitHub e devolve o resultado.</p>
+
+  <div class="card">
+    <label for="repo">Repositório (utilizador/repo)</label>
+    <input id="repo" placeholder="utilizador/repo" autocapitalize="off" autocomplete="off">
+
+    <label for="token">Token do GitHub</label>
+    <input id="token" type="password" placeholder="github_pat_..." autocomplete="off">
+    <small>Fica só guardado neste navegador. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Criar token</a>: só este repo, permissões <b>Actions: Read and write</b> e <b>Contents: Read-only</b>.</small>
+  </div>
+
+  <div class="card">
+    <label for="url">URL a abrir</label>
+    <input id="url" type="url" placeholder="https://example.com" autocapitalize="off">
+
+    <details style="margin-top:12px">
+      <summary>Avançado: correr um script (JS com <code>page</code>)</summary>
+      <label for="script">Script</label>
+      <textarea id="script" placeholder="await page.goto('https://example.com');
+await page.click('text=More information');
+return await page.title();"></textarea>
+    </details>
+
+    <button id="run">Correr</button>
+    <div id="status"></div>
+  </div>
+
+  <div id="out"></div>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const store = {
+  get(k) { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+
+// Adivinha o repo quando a página está no GitHub Pages
+(function init() {
+  let repo = store.get('repo');
+  if (!repo && location.hostname.endsWith('.github.io')) {
+    const owner = location.hostname.split('.')[0];
+    const name = location.pathname.split('/')[1] || owner + '.github.io';
+    repo = owner + '/' + name;
+  }
+  $('#repo').value = repo;
+  $('#token').value = store.get('token');
+})();
+
+const b64 = (s) => btoa(unescape(encodeURIComponent(s)));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function setStatus(msg, cls) { const el = $('#status'); el.textContent = msg; el.className = cls || ''; }
+
+function gh(path, token, accept, opts = {}) {
+  return fetch('https://api.github.com' + path, {
+    cache: 'no-store',
+    ...opts,
+    headers: {
+      Authorization: 'Bearer ' + token,
+      Accept: accept || 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(opts.headers || {}),
+    },
+  });
+}
+
+async function run() {
+  const token = $('#token').value.trim();
+  const repo = $('#repo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
+  const url = $('#url').value.trim();
+  const script = $('#script').value.trim();
+  if (!token || !repo) return setStatus('Preenche o repositório e o token.', 'err');
+  if (!url && !script) return setStatus('Escreve um URL ou um script.', 'err');
+  store.set('token', token); store.set('repo', repo);
+
+  $('#run').disabled = true;
+  $('#out').innerHTML = '';
+  try {
+    setStatus('A iniciar…');
+    const info = await gh('/repos/' + repo, token);
+    if (!info.ok) throw new Error('Não consegui aceder ao repo (' + info.status + '). Verifica o nome e o token.');
+    const ref = (await info.json()).default_branch;
+
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const d = await gh('/repos/' + repo + '/actions/workflows/browser.yml/dispatches', token, null, {
+      method: 'POST',
+      body: JSON.stringify({ ref, inputs: { task_id: id, url, script: script ? b64(script) : '' } }),
+    });
+    if (d.status !== 204) {
+      const t = await d.text();
+      throw new Error('Falhou ao iniciar (' + d.status + '). ' +
+        (d.status === 404 ? 'O ficheiro .github/workflows/browser.yml existe no repo e o token tem Actions: Read and write? ' : '') + t);
+    }
+
+    const t0 = Date.now();
+    while (Date.now() - t0 < 5 * 60 * 1000) {
+      setStatus('A correr no GitHub… ' + Math.round((Date.now() - t0) / 1000) + 's');
+      await sleep(4000);
+      const r = await gh('/repos/' + repo + '/contents/results/' + id + '.json?ref=results', token, 'application/vnd.github.raw+json');
+      if (r.status === 404) continue;
+      if (!r.ok) throw new Error('Erro a ler o resultado (' + r.status + ').');
+      const data = JSON.parse(await r.text());
+      await show(data, repo, token);
+      setStatus(data.ok ? 'Concluído.' : 'A tarefa terminou com erro.', data.ok ? 'ok' : 'err');
+      return;
+    }
+    throw new Error('Demorou demasiado. Vê o separador Actions do repo.');
+  } catch (e) {
+    setStatus(e.message, 'err');
+  } finally {
+    $('#run').disabled = false;
+  }
+}
+
+// Tudo o que vem da página aberta é mostrado como texto, nunca como HTML
+function block(title, text) {
+  const wrap = document.createElement('div');
+  const k = document.createElement('div'); k.className = 'k'; k.textContent = title;
+  const pre = document.createElement('pre'); pre.textContent = text;
+  wrap.append(k, pre);
+  return wrap;
+}
+
+async function show(data, repo, token) {
+  const out = $('#out');
+  const card = document.createElement('div'); card.className = 'card';
+  if (data.error) card.append(block('Erro', data.error));
+  if (data.title || data.url) card.append(block('Página', (data.title || '') + '\n' + (data.url || '')));
+  if (data.returned !== undefined && data.returned !== null)
+    card.append(block('Valor devolvido', typeof data.returned === 'string' ? data.returned : JSON.stringify(data.returned, null, 2)));
+  if (data.logs && data.logs.length) card.append(block('Logs', data.logs.join('\n')));
+  if (data.screenshot) {
+    const k = document.createElement('div'); k.className = 'k'; k.textContent = 'Screenshot';
+    card.append(k);
+    const r = await gh('/repos/' + repo + '/contents/results/' + data.id + '.jpg?ref=results', token, 'application/vnd.github.raw+json');
+    if (r.ok) {
+      const img = document.createElement('img');
+      img.src = URL.createObjectURL(await r.blob());
+      card.append(img);
+    }
+  }
+  if (data.text) card.append(block('Texto da página', data.text));
+  out.append(card);
+}
+
+$('#run').addEventListener('click', run);
+</script>
+</body>
+</html>
