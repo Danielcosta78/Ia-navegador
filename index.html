@@ -35,6 +35,12 @@ main{flex:1;display:flex;flex-direction:column;min-height:0}
 #vista img{width:100%;height:100%;object-fit:contain;min-height:0}
 #vista.cheio{display:block;position:relative}
 #vista.cheio img{position:absolute;inset:0}
+#controlos{margin:8px 12px 0;padding:8px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+#controlos .linha{display:flex;gap:6px;margin:5px 0}
+#controlos button{padding:7px 10px;flex:1}
+#controlos input{flex:1}
+#estadoControlo{font-size:12px;color:var(--dim);padding:2px 4px}
+@media(max-width:560px){#ecra{height:36%}#controlos button{padding:7px 6px;font-size:12px}}
 #chat{flex:1;overflow-y:auto;padding:16px 14px;display:flex;flex-direction:column;gap:10px;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
 .m{padding:10px 14px;border-radius:16px;max-width:88%;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
 .eu{align-self:flex-end;background:var(--acc);color:#1b1107;border-bottom-right-radius:5px}
@@ -102,6 +108,12 @@ dialog .tar{border:1px solid var(--line);border-radius:12px;padding:10px;margin-
     <div id="barra"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><div id="url">browser desligado</div></div>
     <div id="vista"><div class="vazio"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>O que a IA vê aparece aqui</span></div></div>
   </section>
+  <section id="controlos" hidden aria-label="Controlos do browser">
+    <div class="linha"><button type="button" data-browser-scroll="-500" title="Deslocar para cima">↑</button><button type="button" data-browser-scroll="500" title="Deslocar para baixo">↓</button><button type="button" id="browserBack">Anterior</button><button type="button" id="browserReload">Recarregar</button><button type="button" class="p" id="browserDone">Devolver à IA</button></div>
+    <div class="linha"><input id="browserText" placeholder="Escrever no campo selecionado" autocomplete="off"><button type="button" id="browserType">Escrever</button><button type="button" data-browser-key="Enter">Enter</button><button type="button" data-browser-key="Tab">Tab</button><button type="button" data-browser-key="Escape">Esc</button></div>
+    <div class="linha"><input id="browserUrl" placeholder="Ir para endereço" inputmode="url" autocapitalize="off" autocomplete="off"><button type="button" id="browserGo">Ir</button></div>
+    <div id="estadoControlo" aria-live="polite"></div>
+  </section>
   <div id="chat"></div>
   <form id="f">
     <textarea id="txt" placeholder="O que queres que eu faça?"></textarea>
@@ -127,7 +139,7 @@ dialog .tar{border:1px solid var(--line);border-radius:12px;padding:10px;margin-
   <p style="font-size:12px;color:var(--dim);margin-top:8px">O ficheiro exportado inclui o token do GitHub em texto simples. Guarda-o num local seguro.</p>
   <section class="vault">
     <b>Cofre de credenciais de sites</b>
-    <p>As credenciais ficam cifradas neste dispositivo com uma frase-passe que não é guardada. A IA não recebe a palavra-passe: só é enviada, pelo túnel temporário, ao browser quando o domínio corresponde exatamente ao site guardado (ou a um subdomínio).</p>
+    <p>As credenciais ficam cifradas neste dispositivo com uma frase-passe que não é guardada. A IA não recebe a palavra-passe: a app cifra-a com uma chave temporária antes de a enviar ao browser pela branch results, apenas quando o domínio corresponde ao site guardado (ou a um subdomínio).</p>
     <label>Frase-passe do cofre</label><input id="vaultPass" type="password" autocomplete="new-password" placeholder="Pelo menos 10 caracteres">
     <div class="ok"><button type="button" id="desbloquearCofre">Desbloquear</button><button type="button" id="bloquearCofre">Bloquear</button><button type="button" id="apagarCofre">Apagar cofre</button></div>
     <label>Site / domínio</label><input id="vaultHost" placeholder="exemplo.pt" inputmode="url" autocapitalize="off" autocomplete="url">
@@ -165,6 +177,7 @@ if (!/gpt-oss-(120b|20b)$/.test(cfg.modelo)) cfg.modelo = '@cf/openai/gpt-oss-12
 const SISTEMA = `És um agente que usa um browser Chrome verdadeiro, a correr no GitHub Actions, para fazer tarefas pelo utilizador.
 Como funciona:
 - Cada chamada a abrir ou executar_script arranca um Chrome NOVO e demora 30 a 60 segundos. Não há sessão: cookies e páginas não ficam de uma chamada para a seguinte.
+- O controlo manual e as imagens passam pela branch results do GitHub; pode haver alguns segundos de atraso. Os comandos são cifrados antes de serem guardados no GitHub.
 - Por isso faz o máximo possível em cada chamada. O script tem de ser completo e começar com await page.goto('https://...').
 - abrir serve para ver uma página e os seus elementos. Depois usa executar_script para agir.
 - O script é o corpo de uma função async com page, context, log e os helpers pedirAjuda(motivo), seBloqueado() e pedirCredenciais(dominio). Usa a API do Playwright: page.goto, page.click('text=...'), page.getByRole('button', { name: '...' }).click(), page.fill('seletor', 'texto'), page.keyboard.press('Enter'), page.waitForLoadState, page.locator('seletor').innerText(). Devolve dados com return (texto ou objeto simples). Não uses require nem import.
@@ -322,7 +335,7 @@ function confirmar(texto) {
   });
 }
 
-// ───── Browser no GitHub Actions ─────
+// ───── Browser no GitHub Actions; imagens e comandos temporários na branch results ─────
 const b64 = s => btoa(unescape(encodeURIComponent(s)));
 function gh(caminho, accept, opcoes = {}) {
   return fetch('https://api.github.com' + caminho, {
@@ -331,23 +344,133 @@ function gh(caminho, accept, opcoes = {}) {
       'X-GitHub-Api-Version': '2022-11-28', ...(opcoes.headers || {}) },
   });
 }
+let sessaoBrowser = null, filaComandos = Promise.resolve(), sequenciaControlo = 0;
 function mostrar(d, blob) {
   $('url').textContent = d.url || '';
   if (/^https?:\/\//i.test(d.url || '')) por('ultimaUrl', d.url.slice(0, 2048));
-  if (!blob) return;
-  const img = new Image(); img.src = URL.createObjectURL(blob); img.alt = 'Ecrã do browser';
-  $('vista').className = 'cheio'; $('vista').replaceChildren(img);
+  if (d.screenshot === false) {
+    const anterior = $('vista').querySelector('img'); if (anterior && anterior.src.startsWith('blob:')) URL.revokeObjectURL(anterior.src);
+    $('vista').className = ''; $('vista').innerHTML = VAZIO;
+  } else if (blob) {
+    const img = new Image(), anterior = $('vista').querySelector('img');
+    img.src = URL.createObjectURL(blob); img.alt = 'Ecrã do browser';
+    $('vista').className = 'cheio'; $('vista').replaceChildren(img);
+    if (anterior && anterior.src.startsWith('blob:')) URL.revokeObjectURL(anterior.src);
+  }
 }
 function urlAtualBrowser() {
   for (const valor of [$('url').textContent.trim(), ler('ultimaUrl')]) {
-    try {
-      const u = new URL(valor);
-      if ((u.protocol === 'http:' || u.protocol === 'https:') && u.href !== 'about:blank') return u.href;
-    } catch {}
+    try { const u = new URL(valor); if ((u.protocol === 'http:' || u.protocol === 'https:') && u.href !== 'about:blank') return u.href; } catch {}
   }
   return '';
 }
-// O browser ainda está a correr? (por exemplo à espera de ti num captcha)
+function bytesB64(bytes) { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
+function b64Bytes(text) { return Uint8Array.from(atob(text), c => c.charCodeAt(0)); }
+async function cifrarComando(chavePublica, evento) {
+  const rsa = await crypto.subtle.importKey('spki', b64Bytes(chavePublica), { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
+  const aes = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
+  const raw = await crypto.subtle.exportKey('raw', aes), iv = crypto.getRandomValues(new Uint8Array(12));
+  const cifrado = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, new TextEncoder().encode(JSON.stringify(evento))));
+  const tag = cifrado.slice(-16), data = cifrado.slice(0, -16);
+  const chave = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, rsa, raw);
+  return { key: bytesB64(new Uint8Array(chave)), iv: bytesB64(iv), tag: bytesB64(tag), data: bytesB64(data) };
+}
+function apiPathFicheiro(caminho) { return '/repos/' + cfg.repo + '/contents/' + caminho.split('/').map(encodeURIComponent).join('/'); }
+async function guardarComando(id, pubKey, evento) {
+  if (!pubKey) throw new Error('O browser ainda não publicou a chave temporária de controlo.');
+  const cifrado = await cifrarComando(pubKey, evento), caminho = 'results/' + id + '.control.json';
+  for (let tentativa = 0; tentativa < 6; tentativa++) {
+    const atual = await gh(apiPathFicheiro(caminho) + '?ref=results&v=' + Date.now());
+    let sha, events = [];
+    if (atual.ok) {
+      const ficheiro = await atual.json(); sha = ficheiro.sha;
+      try { const d = JSON.parse(decodeURIComponent(escape(atob((ficheiro.content || '').replace(/\n/g, ''))))); if (d.id === id && Array.isArray(d.events)) events = d.events; } catch {}
+    } else if (atual.status !== 404 && ![409, 422, 429, 500, 502, 503, 504].includes(atual.status)) {
+      throw new Error('Não foi possível ler a fila de controlo do GitHub (HTTP ' + atual.status + ').');
+    } else if (atual.status !== 404) { await new Promise(r => setTimeout(r, 500 * (tentativa + 1))); continue; }
+    const n = Math.max(sequenciaControlo, ...events.map(e => Number(e.n) || 0)) + 1; sequenciaControlo = n;
+    events = [...events, { n, ...cifrado }].slice(-300);
+    const corpo = { message: 'comando cifrado do browser ' + id, branch: 'results', content: b64(JSON.stringify({ id, events })), ...(sha ? { sha } : {}) };
+    const gravado = await gh(apiPathFicheiro(caminho), null, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+    if (gravado.ok) return;
+    if (![409, 422, 429, 500, 502, 503, 504].includes(gravado.status)) throw new Error('Não foi possível enviar o comando ao browser (HTTP ' + gravado.status + ').');
+    await new Promise(r => setTimeout(r, 500 * (tentativa + 1)));
+  }
+  throw new Error('A branch results está a ser atualizada por outra operação; tenta novamente.');
+}
+function comandoBrowser(evento) {
+  if (!sessaoBrowser || !sessaoBrowser.human) return Promise.reject(new Error('O browser não está em modo de controlo manual.'));
+  filaComandos = filaComandos.then(() => guardarComando(sessaoBrowser.id, sessaoBrowser.publicKey, evento));
+  return filaComandos;
+}
+async function enviarCredencialAoBrowser(id, pubKey, pedido) {
+  let evento;
+  try {
+    if (!entradasCofre || !chaveCofre) throw new Error('O cofre está bloqueado. Desbloqueia-o em Definições e tenta novamente.');
+    const candidatos = entradasCofre.filter(c => pedido.host === c.host || pedido.host.endsWith('.' + c.host)).sort((a,b) => b.host.length-a.host.length);
+    if (!candidatos.length) throw new Error('Não há credencial guardada para ' + pedido.host + '.');
+    const c = candidatos[0]; evento = { t: 'credential', requestId: pedido.id, host: pedido.host, username: c.username, password: c.password };
+  } catch (e) { evento = { t: 'credential-error', requestId: pedido.id, host: pedido.host, message: e.message }; }
+  try {
+    await guardarComando(id, pubKey, evento);
+    if (evento.t === 'credential-error') add('erro', evento.message);
+    else addPasso('pointer', 'Credencial cifrada enviada ao browser temporário para ' + pedido.host + '.');
+  } catch (e) { add('erro', 'Não foi possível enviar a credencial ao browser: ' + e.message); }
+}
+async function correrNavegador(url, script, meu, extra = {}) {
+  if (!cfg.token || !cfg.repo) throw new Error('Falta configurar o token do GitHub e o repositório em Definições.');
+  if (!ramo) ramo = 'controlo-manual';
+  const id = Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(15)), b => b.toString(16).padStart(2, '0')).join('');
+  const d = await gh('/repos/' + cfg.repo + '/actions/workflows/browser.yml/dispatches', null, {
+    method: 'POST', body: JSON.stringify({ ref: ramo, inputs: { task_id: id, url, script: script ? b64(script) : '', manual: extra.manual ? 'true' : 'false' } }) });
+  if (d.status !== 204) throw new Error('O GitHub não iniciou o browser (' + d.status + '). Confirma o workflow e as permissões Actions: Read and write. ' + (await d.text()).slice(0, 200));
+  const t0 = Date.now(); let limite = 4 * 60 * 1000, ultimoUpdate = 0, urlEstado = apiPathFicheiro('results/' + id + '.json');
+  let ultimaCredencial = '';
+  while (Date.now() - t0 < limite) {
+    await new Promise(r => setTimeout(r, 4000));
+    if (meu !== turno) return null;
+    const r = await gh(urlEstado + '?ref=results&v=' + Date.now(), 'application/vnd.github.raw+json');
+    if (r.status === 404) {
+      if (Date.now() - t0 > limite - 8000 && limite < 38 * 60 * 1000 && await aCorrer(id)) {
+        limite += 60 * 1000;
+        if (!sessaoBrowser) addPasso('pointer', 'A iniciar o browser remoto através do GitHub…');
+      }
+      continue;
+    }
+    if (!r.ok) throw new Error('Erro a ler o estado do browser no GitHub (' + r.status + ').');
+    let data; try { data = JSON.parse(await r.text()); } catch { continue; }
+    if (data.id !== id) continue;
+    if (data.live) {
+      limite = Math.max(limite, 26 * 60 * 1000);
+      sessaoBrowser = { id, publicKey: data.publicKey, human: !!data.human };
+      $('controlos').hidden = !data.human;
+      $('estadoControlo').textContent = data.human ? 'Controlo via GitHub — alguns segundos de atraso. As imagens ficam na branch results e no histórico Git.' : 'Browser ligado ao GitHub; a aguardar o próximo passo.';
+      if (data.human || data.updated !== ultimoUpdate || data.screenshot === false) {
+        let blob = null;
+        if (data.screenshot) {
+          const s = await gh(apiPathFicheiro('results/' + id + '.jpg') + '?ref=results&v=' + (data.updated || Date.now()), 'application/vnd.github.raw+json');
+          if (s.ok) blob = await s.blob();
+        }
+        mostrar(data, blob); ultimoUpdate = data.updated || Date.now();
+      }
+      if (data.credentialRequest && data.credentialRequest.id !== ultimaCredencial) {
+        ultimaCredencial = data.credentialRequest.id;
+        void enviarCredencialAoBrowser(id, data.publicKey, data.credentialRequest);
+      }
+      continue;
+    }
+    sessaoBrowser = null; $('controlos').hidden = true;
+    let blob = null;
+    if (data.screenshot) {
+      const s = await gh(apiPathFicheiro('results/' + id + '.jpg') + '?ref=results&v=' + (data.updated || Date.now()), 'application/vnd.github.raw+json');
+      if (s.ok) blob = await s.blob();
+    }
+    mostrar(data, blob); $('estadoControlo').textContent = '';
+    return { data, blob };
+  }
+  sessaoBrowser = null; $('controlos').hidden = true;
+  throw new Error('O browser excedeu o limite de espera da app. Consulta o separador Actions do repositório.');
+}
 async function aCorrer(id) {
   try {
     const r = await gh('/repos/' + cfg.repo + '/actions/workflows/browser.yml/runs?event=workflow_dispatch&per_page=10');
@@ -355,82 +478,6 @@ async function aCorrer(id) {
     const run = (await r.json()).workflow_runs.find(x => x.status !== 'completed');
     return !!run && run.status !== 'completed';
   } catch { return false; }
-}
-function novaChaveControlo() {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-}
-async function sha256Hex(texto) {
-  const bytes = new TextEncoder().encode(texto);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-}
-function mostrarLinkControlo(url) {
-  const d = document.createElement('div'); d.className = 'passo'; d.innerHTML = ico('pointer');
-  const texto = document.createElement('span'); texto.textContent = 'O browser está à espera de ti. ';
-  const a = document.createElement('a'); a.className = 'btn p'; a.href = url;
-  a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'Abrir controlo do browser';
-  d.append(texto, a); $('chat').appendChild(d); $('chat').scrollTop = 1e9;
-}
-async function lerAvisosBrowser(id, chave, vistos, linksMostrados) {
-  const r = await gh('/repos/' + cfg.repo + '/contents/links/' + id + '.json?ref=results', 'application/vnd.github.raw+json');
-  if (r.status === 404) return;
-  if (!r.ok) throw new Error('Erro ao ler o aviso do browser (' + r.status + ').');
-  const dado = JSON.parse(await r.text());
-  if (dado.id !== id || !Array.isArray(dado.eventos)) return;
-  const linkValido = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com\/c\/[a-f0-9]{36}\/$/;
-  const hostValido = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-  for (const evento of dado.eventos) {
-    if (!evento || typeof evento.id !== 'string' || vistos.has(evento.id) || !linkValido.test(evento.link || '') ||
-        !['link', 'credenciais'].includes(evento.tipo)) continue;
-    vistos.add(evento.id);
-    if (!linksMostrados.has(evento.link)) {
-      linksMostrados.add(evento.link);
-      mostrarLinkControlo(evento.link + '#k=' + encodeURIComponent(chave));
-    }
-    if (evento.tipo === 'credenciais' && typeof evento.host === 'string' && hostValido.test(evento.host))
-      void enviarCredencialAoBrowser(evento.link, chave, evento.host);
-  }
-}
-async function correrNavegador(url, script, meu, extra = {}) {
-  if (!cfg.token || !cfg.repo) throw new Error('Falta configurar o token do GitHub e o repositório em Definições.');
-  // Esta app está a ser corrigida e testada na branch explicitamente indicada pelo utilizador.
-  if (!ramo) ramo = 'controlo-manual';
-  const id = Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(15)), b => b.toString(16).padStart(2, '0')).join('');
-  const chave = novaChaveControlo();
-  const h = await sha256Hex(chave);
-  const avisosVistos = new Set(), linksMostrados = new Set();
-  const d = await gh('/repos/' + cfg.repo + '/actions/workflows/browser.yml/dispatches', null, {
-      method: 'POST', body: JSON.stringify({ ref: ramo, inputs: {
-        task_id: id, url, script: script ? b64(script) : '',
-        manual: extra.manual ? 'true' : 'false', h
-      } }) });
-  if (d.status !== 204) throw new Error('Falta configurar: o GitHub não iniciou o browser (' + d.status + '). Confirma o workflow e as permissões Actions: Read and write. ' + (await d.text()).slice(0, 200));
-  const t0 = Date.now();
-  let limite = 4 * 60 * 1000, avisou = false;
-  while (Date.now() - t0 < limite) {
-    await new Promise(r => setTimeout(r, 4000));
-    if (meu !== turno) return null;
-    await lerAvisosBrowser(id, chave, avisosVistos, linksMostrados);
-    const r = await gh('/repos/' + cfg.repo + '/contents/results/' + id + '.json?ref=results', 'application/vnd.github.raw+json');
-    if (r.status === 404) {
-      // O browser ainda pode estar à espera de controlo manual ou de um captcha
-      if (Date.now() - t0 > limite - 8000 && limite < 38 * 60 * 1000 && await aCorrer(id)) {
-        limite += 60 * 1000;
-        if (!avisou) { avisou = true; addPasso('pointer', 'O browser remoto continua a correr; a configuração do túnel ou o controlo manual podem demorar alguns minutos.'); }
-      }
-      continue;
-    }
-    if (!r.ok) throw new Error('Erro a ler o resultado do browser (' + r.status + ').');
-    const data = JSON.parse(await r.text());
-    let blob = null;
-    if (data.screenshot) {
-      const s = await gh('/repos/' + cfg.repo + '/contents/results/' + id + '.jpg?ref=results', 'application/vnd.github.raw+json');
-      if (s.ok) blob = await s.blob();
-    }
-    return { data, blob };
-  }
-  throw new Error('O browser excedeu o limite de espera da app. Vê o separador Actions do repositório.');
 }
 function resumo(d) {
   const el = (d.elementos || []).slice(0, 40).map(e => `${e.tag}${e.type ? ':' + e.type : ''} "${e.nome}"${e.href ? ' → ' + e.href : ''}`).join('\n');
@@ -576,18 +623,40 @@ $('ctrlBtn').onclick = async () => {
   if (!url) { add('erro', 'Ainda não há uma página aberta para assumir. Abre primeiro uma página no browser da IA; depois toca em Controlo.'); return; }
   const meu = ++turno;
   ativo = true; botao();
-  addPasso('pointer', 'A reabrir a última página do browser remoto para controlo. O link seguro aparecerá nesta conversa quando estiver pronto.');
+  addPasso('pointer', 'A iniciar o controlo do browser pela branch results do GitHub.');
   try {
     const r = await correrNavegador(url, '', meu, { manual: true });
     if (r && meu === turno) {
       mostrar(r.data, r.blob);
-      if (r.data.error) add('erro', r.data.error); else addPasso('pointer', 'Controlo devolvido.');
+      if (r.data.error) add('erro', r.data.error); else addPasso('pointer', 'Controlo concluído.');
     }
   } catch (e) { if (meu === turno) add('erro', e.message); }
   finally { if (meu === turno) { ativo = false; botao(); } }
 };
 function bytesB64(bytes) { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
 function b64Bytes(text) { return Uint8Array.from(atob(text), c => c.charCodeAt(0)); }
+// Controlos manuais integrados na app; todos os eventos são cifrados antes de chegar ao GitHub.
+$('vista').addEventListener('click', ev => {
+  const img = $('vista').querySelector('img'); if (!img || !sessaoBrowser?.human) return;
+  const r = img.getBoundingClientRect(), scale = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+  const w = img.naturalWidth * scale, h = img.naturalHeight * scale, ox = (r.width - w) / 2, oy = (r.height - h) / 2;
+  const x = (ev.clientX - r.left - ox) / scale, y = (ev.clientY - r.top - oy) / scale;
+  if (x < 0 || y < 0 || x > img.naturalWidth || y > img.naturalHeight) return;
+  comandoBrowser({ t: 'click', x, y }).catch(e => add('erro', 'Não foi possível clicar no browser: ' + e.message));
+});
+$('browserType').onclick = async () => {
+  const text = $('browserText').value; if (!text) return;
+  try { await comandoBrowser({ t: 'type', text }); $('browserText').value = ''; } catch (e) { add('erro', e.message); }
+};
+$('browserText').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('browserType').click(); } };
+document.querySelectorAll('[data-browser-key]').forEach(b => b.onclick = () => comandoBrowser({ t: 'key', key: b.dataset.browserKey }).catch(e => add('erro', e.message)));
+document.querySelectorAll('[data-browser-scroll]').forEach(b => b.onclick = () => comandoBrowser({ t: 'scroll', dy: Number(b.dataset.browserScroll) }).catch(e => add('erro', e.message)));
+$('browserBack').onclick = () => comandoBrowser({ t: 'back' }).catch(e => add('erro', e.message));
+$('browserReload').onclick = () => comandoBrowser({ t: 'reload' }).catch(e => add('erro', e.message));
+$('browserDone').onclick = () => comandoBrowser({ t: 'done' }).then(() => { $('estadoControlo').textContent = 'Controlo devolvido à IA.'; }).catch(e => add('erro', e.message));
+$('browserGo').onclick = () => { const url = $('browserUrl').value.trim(); if (url) comandoBrowser({ t: 'goto', url }).then(() => { $('browserUrl').value = ''; }).catch(e => add('erro', e.message)); };
+$('browserUrl').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('browserGo').click(); } };
+$('vista').addEventListener('wheel', e => { if (sessaoBrowser?.human) { e.preventDefault(); comandoBrowser({ t: 'scroll', dy: Math.max(-2000, Math.min(2000, e.deltaY)) }).catch(() => {}); } }, { passive: false });
 async function derivarChaveCofre(pass, sal) {
   const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: sal, iterations: 310000, hash: 'SHA-256' }, material,
@@ -667,21 +736,6 @@ $('guardarCredencial').onclick = async () => {
     $('vaultHost').value = ''; $('vaultUser').value = ''; $('vaultPassword').value = ''; $('vaultPass').value = '';
   } catch (e) { atualizarEstadoCofre('Não foi possível guardar: ' + e.message); }
 };
-async function enviarCredencialAoBrowser(link, chave, host) {
-  let payload;
-  try {
-    if (!entradasCofre || !chaveCofre) throw new Error('O cofre está bloqueado. Desbloqueia-o em Definições e tenta novamente.');
-    const candidatos = entradasCofre.filter(c => host === c.host || host.endsWith('.' + c.host)).sort((a, b) => b.host.length - a.host.length);
-    if (!candidatos.length) throw new Error('Não há credencial guardada para ' + host + '.');
-    const c = candidatos[0]; payload = { host, username: c.username, password: c.password };
-  } catch (e) { payload = { host, error: e.message }; }
-  try {
-    const r = await fetch(link + 'credenciais', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-S': chave }, body: JSON.stringify(payload), cache: 'no-store' });
-    if (!r.ok) throw new Error('O browser remoto recusou a credencial (HTTP ' + r.status + ').');
-    if (payload.error) add('erro', payload.error);
-    else addPasso('pointer', 'Credencial correspondente enviada diretamente ao browser temporário para ' + host + '.');
-  } catch (e) { add('erro', 'Não foi possível enviar a credencial ao browser: ' + e.message); }
-}
 addEventListener('beforeunload', () => { chaveCofre = null; entradasCofre = null; });
 
 function abrirCfg() {

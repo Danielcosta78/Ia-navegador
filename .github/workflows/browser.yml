@@ -1,5 +1,5 @@
 name: browser
-run-name: browser
+run-name: browser ${{ inputs.task_id }}
 
 on:
   workflow_dispatch:
@@ -19,10 +19,6 @@ on:
         description: Controlo manual (true ou false)
         required: false
         default: 'false'
-      h:
-        description: SHA-256 da chave de controlo temporária
-        required: false
-        default: ''
 
 permissions:
   contents: write
@@ -40,7 +36,7 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.manual == 'true' && 'controlo-manual' || github.sha }}
 
-      - name: Preparar branch results para avisos
+      - name: Preparar branch results
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -52,9 +48,9 @@ jobs:
           else
             git checkout --orphan results
             git rm -rf . >/dev/null 2>&1 || true
-            mkdir -p results links
-            touch results/.gitkeep links/.gitkeep
-            git add results/.gitkeep links/.gitkeep
+            mkdir -p results
+            touch results/.gitkeep
+            git add results/.gitkeep
             git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "inicializar branch results"
             if ! git -c http.https://github.com/.extraheader="$AUTH_HEADER" push origin results; then
               if ! git -c http.https://github.com/.extraheader="$AUTH_HEADER" ls-remote --exit-code --heads origin results >/dev/null 2>&1; then exit 1; fi
@@ -66,15 +62,8 @@ jobs:
         with:
           node-version: 20
 
-      - run: npm i playwright-core
-
-      - name: Instalar cloudflared
-        if: ${{ inputs.manual == 'true' || inputs.script != '' }}
-        continue-on-error: true
-        run: |
-          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
-          chmod +x /tmp/cloudflared
-          /tmp/cloudflared --version
+      - name: Instalar Playwright
+        run: npm i playwright-core
 
       - name: Correr navegador
         run: node browser/run.js
@@ -83,17 +72,18 @@ jobs:
           URL: ${{ inputs.url }}
           SCRIPT_B64: ${{ inputs.script }}
           MANUAL: ${{ inputs.manual }}
-          H: ${{ inputs.h }}
           GH_TOKEN: ${{ github.token }}
 
-      - name: Guardar resultado
+      - name: Guardar resultado e limpar comandos cifrados
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           TASK_ID: ${{ inputs.task_id }}
         run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          set -e
+          if ! [[ "$TASK_ID" =~ ^[a-z0-9]{6,40}$ ]]; then echo "task_id inválido"; exit 1; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           if git ls-remote --exit-code --heads origin results >/dev/null 2>&1; then
             git fetch origin results
@@ -102,14 +92,14 @@ jobs:
             git checkout --orphan results
             git rm -rf . >/dev/null 2>&1 || true
           fi
-          mkdir -p results links
+          mkdir -p results
+          rm -f "results/${TASK_ID}.jpg"
           cp /tmp/out/* results/ 2>/dev/null || true
-          rm -f "links/${TASK_ID}.json"
+          rm -f "results/${TASK_ID}.control.json"
           for f in $(ls results/*.json 2>/dev/null | sort | head -n -50); do
             rm -f "$f" "${f%.json}.jpg"
           done
-          for f in $(ls links/*.json 2>/dev/null | sort | head -n -50); do rm -f "$f"; done
-          git add -A results links
+          git add -A results
           git commit -m "resultado ${TASK_ID}" || exit 0
           for i in 1 2 3 4 5; do
             git push origin results && exit 0
