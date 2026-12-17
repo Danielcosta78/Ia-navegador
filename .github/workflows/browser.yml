@@ -1,4 +1,5 @@
 name: browser
+run-name: browser ${{ inputs.task_id }}
 
 on:
   workflow_dispatch:
@@ -14,6 +15,14 @@ on:
         description: JS em base64 com acesso a page
         required: false
         default: ''
+      manual:
+        description: Controlo manual (true ou false)
+        required: false
+        default: 'false'
+      h:
+        description: SHA-256 da chave de controlo
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -21,11 +30,14 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 30 min: dá tempo a resolver um captcha ou a usar o controlo manual
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # enquanto testas: o modo manual usa o código da branch controlo-manual
+          ref: ${{ inputs.manual == 'true' && 'controlo-manual' || github.sha }}
 
       - uses: actions/setup-node@v4
         with:
@@ -34,6 +46,13 @@ jobs:
       # O Chrome já vem instalado no runner
       - run: npm i playwright-core
 
+      # Túnel para o controlo manual (só é usado se a IA pedir ajuda ou se pedires controlo)
+      - name: Instalar cloudflared
+        continue-on-error: true
+        run: |
+          curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x /tmp/cloudflared
+
       # Este passo corre o código da tarefa e NÃO tem acesso ao token
       - name: Correr navegador
         run: node browser/run.js
@@ -41,6 +60,8 @@ jobs:
           TASK_ID: ${{ inputs.task_id }}
           URL: ${{ inputs.url }}
           SCRIPT_B64: ${{ inputs.script }}
+          MANUAL: ${{ inputs.manual }}
+          H: ${{ inputs.h }}
 
       # O token automático do GitHub só é usado aqui, para guardar o resultado
       - name: Guardar resultado
