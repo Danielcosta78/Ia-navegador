@@ -180,8 +180,8 @@ const ler = k => { try { return localStorage.getItem('agw_' + k) || '' } catch {
 const por = (k, v) => { try { localStorage.setItem('agw_' + k, v) } catch {} };
 const guardado = k => { try { return localStorage.getItem(k) || '' } catch { return '' } };
 const repoAuto = /\.github\.io$/.test(location.hostname) ? location.hostname.split('.')[0] + '/' + (location.pathname.split('/')[1] || location.hostname) : '';
-const cfg = { worker: ler('worker') || 'https://dark-field-93b8.danielmendesdacosta78.workers.dev', modelo: ler('modelo') || '@cf/openai/gpt-oss-120b',
-  repo: ler('repo') || guardado('repo') || repoAuto || 'Danielcosta78/Ia-navegador', token: ler('token') || guardado('token') };
+const cfg = { worker: ler('worker') || '', modelo: ler('modelo') || '@cf/openai/gpt-oss-120b',
+  repo: ler('repo') || guardado('repo') || repoAuto || '', token: ler('token') || guardado('token') };
 if (!/gpt-oss-(120b|20b)$/.test(cfg.modelo)) cfg.modelo = '@cf/openai/gpt-oss-120b';
 
 const SISTEMA = `És um agente que usa um browser Chrome verdadeiro, a correr no GitHub Actions, para fazer tarefas pelo utilizador.
