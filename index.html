@@ -227,6 +227,7 @@ const PERIGO = /compr|pagar|pagamento|finalizar|encomend|confirm|enviar|submet|a
 
 let msgs = [], ativo = false, turno = 0, responder = null, ramo = '';
 let chaveCofre = null, entradasCofre = null, salCofre = '';
+let inicio = 0;
 const CHAVE_CONVERSA = 'agw_conversa_v1', MAX_MENSAGENS_GUARDADAS = 100;
 let conversaGuardada = [], aRestaurarConversa = false;
 
@@ -586,7 +587,6 @@ async function ferramenta(nome, a, meu) {
 // Só a última página vai completa para a IA, para poupar o limite grátis.
 // Contexto: sistema + só as últimas 4 mensagens de conversa anteriores + a tarefa atual completa.
 const HISTORICO = 4;
-let inicio = 0; // posição em msgs onde começa a tarefa atual
 function enxutas() {
   const hist = msgs.slice(1, inicio).filter(m => (m.role === 'user' || m.role === 'assistant') && m.content && !m.tool_calls).slice(-HISTORICO);
   const todas = [msgs[0], ...hist, ...msgs.slice(inicio)];
