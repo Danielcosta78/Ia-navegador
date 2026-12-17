@@ -1,8 +1,13 @@
 const { chromium } = require('playwright-core');
 const fs = require('fs');
 
-const { TASK_ID, URL: TARGET, SCRIPT_B64 } = process.env;
+const { TASK_ID, URL: RAW_TARGET, SCRIPT_B64 } = process.env;
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+
+// Se escreveres só "google.pt", acrescenta https:// automaticamente
+const TARGET = RAW_TARGET && !/^[a-z][a-z0-9+.-]*:\/\//i.test(RAW_TARGET.trim())
+  ? 'https://' + RAW_TARGET.trim()
+  : (RAW_TARGET || '').trim();
 
 (async () => {
   if (!/^[a-z0-9]{6,40}$/.test(TASK_ID || '')) {
