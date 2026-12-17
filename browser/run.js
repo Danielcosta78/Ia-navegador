@@ -197,7 +197,17 @@ function abrirControlo() {
         if (m && !anunciado) {
           anunciado = true;
           const link = m[0] + '/c/' + TOKEN + '/';
-          esperarControlo(link).then(() => { if (!resolvido) { resolvido = true; ok(link); } })
+          // O DNS do runner pode demorar mais do que o do telemóvel (cache negativa).
+          // Espera no máximo 20 s pelo teste local e envia o link de qualquer forma;
+          // o teste continua em segundo plano só para o log.
+          const teste = esperarControlo(link);
+          teste.catch((e) => registar('Teste do túnel no runner: ' + e.message));
+          const prazo = new Promise((res) => setTimeout(() => res('prazo'), 20000));
+          Promise.race([teste.then(() => 'ok'), prazo])
+            .then((r) => {
+              if (r === 'prazo') registar('Link enviado sem confirmação do runner (DNS ainda não resolvia ao fim de 20 s).');
+              if (!resolvido) { resolvido = true; ok(link); }
+            })
             .catch((e) => { if (!resolvido) { resolvido = true; no(new Error(e.message + (cloudflaredLog ? ' cloudflared: ' + cloudflaredLog.trim() : ''))); } });
         }
       };
