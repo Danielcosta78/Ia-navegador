@@ -75,7 +75,7 @@ async function publicarImagem() {
   const alvo = paginaAtiva();
   if (segredos.length) { await apagarFicheiro(caminhoImagem, 'remover imagem protegida ' + TASK_ID); return false; }
   if (!alvo || alvo.isClosed()) return false;
-  const imagem = await alvo.screenshot({ type: 'jpeg', quality: 42 });
+  const imagem = await alvo.screenshot({ type: 'jpeg', quality: 58 });
   await gravarFicheiro(caminhoImagem, imagem, 'imagem temporária ' + TASK_ID);
   return true;
 }

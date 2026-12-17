@@ -40,6 +40,8 @@ main{flex:1;display:flex;flex-direction:column;min-height:0}
 #controlos button{padding:7px 10px;flex:1}
 #controlos input{flex:1}
 #estadoControlo{font-size:12px;color:var(--dim);padding:2px 4px}
+#precisao canvas{display:block;width:100%;height:auto;aspect-ratio:3/2;border:1px solid var(--line2);border-radius:10px;background:#000;touch-action:none;cursor:crosshair}
+#precisao .coords{font:12px ui-monospace,monospace;color:var(--dim);margin:8px 2px}
 @media(max-width:560px){#ecra{height:36%}#controlos button{padding:7px 6px;font-size:12px}}
 #chat{flex:1;overflow-y:auto;padding:16px 14px;display:flex;flex-direction:column;gap:10px;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
 .m{padding:10px 14px;border-radius:16px;max-width:88%;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
@@ -109,11 +111,18 @@ dialog .tar{border:1px solid var(--line);border-radius:12px;padding:10px;margin-
     <div id="vista"><div class="vazio"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>O que a IA vê aparece aqui</span></div></div>
   </section>
   <section id="controlos" hidden aria-label="Controlos do browser">
-    <div class="linha"><button type="button" data-browser-scroll="-500" title="Deslocar para cima">↑</button><button type="button" data-browser-scroll="500" title="Deslocar para baixo">↓</button><button type="button" id="browserBack">Anterior</button><button type="button" id="browserReload">Recarregar</button><button type="button" class="p" id="browserDone">Devolver à IA</button></div>
+    <div class="linha"><button type="button" data-browser-scroll="-500" title="Deslocar para cima">↑</button><button type="button" data-browser-scroll="500" title="Deslocar para baixo">↓</button><button type="button" id="browserBack">Anterior</button><button type="button" id="browserReload">Recarregar</button><button type="button" id="browserPrecision" aria-pressed="false">Precisão</button><button type="button" class="p" id="browserDone">Devolver à IA</button></div>
     <div class="linha"><input id="browserText" placeholder="Escrever no campo selecionado" autocomplete="off"><button type="button" id="browserType">Escrever</button><button type="button" data-browser-key="Enter">Enter</button><button type="button" data-browser-key="Tab">Tab</button><button type="button" data-browser-key="Escape">Esc</button></div>
     <div class="linha"><input id="browserUrl" placeholder="Ir para endereço" inputmode="url" autocapitalize="off" autocomplete="off"><button type="button" id="browserGo">Ir</button></div>
     <div id="estadoControlo" aria-live="polite"></div>
   </section>
+  <dialog id="precisao">
+    <b>Escolher ponto exato</b>
+    <p style="font-size:13px;color:var(--dim);margin:7px 0 10px">A imagem está ampliada 3×. Toca ou arrasta a mira até ao ponto e confirma o clique.</p>
+    <canvas id="precisaoCanvas" width="600" height="400" aria-label="Vista ampliada para escolher onde clicar"></canvas>
+    <div class="coords" id="precisaoCoords">X: — · Y: —</div>
+    <div class="ok"><button type="button" class="p" id="confirmarCliquePrecisao">Clicar neste ponto</button><button type="button" id="cancelarPrecisao">Cancelar</button></div>
+  </dialog>
   <div id="chat"></div>
   <form id="f">
     <textarea id="txt" placeholder="O que queres que eu faça?"></textarea>
@@ -636,14 +645,65 @@ $('ctrlBtn').onclick = async () => {
 function bytesB64(bytes) { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
 function b64Bytes(text) { return Uint8Array.from(atob(text), c => c.charCodeAt(0)); }
 // Controlos manuais integrados na app; todos os eventos são cifrados antes de chegar ao GitHub.
+let modoPrecisao = false, imagemPrecisao = null, recortePrecisao = null, pontoPrecisao = null, arrastarPrecisao = false;
+const limitar = (v, min, max) => Math.max(min, Math.min(max, v));
+function desenharPrecisao() {
+  if (!imagemPrecisao || !recortePrecisao || !pontoPrecisao) return;
+  const c = $('precisaoCanvas'), ctx = c.getContext('2d'), r = recortePrecisao;
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(imagemPrecisao, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
+  const x = (pontoPrecisao.x - r.x) / r.w * c.width, y = (pontoPrecisao.y - r.y) / r.h * c.height;
+  ctx.strokeStyle = '#ff4d3d'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, c.height); ctx.moveTo(0, y); ctx.lineTo(c.width, y); ctx.stroke();
+  ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.stroke();
+  $('precisaoCoords').textContent = `X: ${Math.round(pontoPrecisao.x)} · Y: ${Math.round(pontoPrecisao.y)} px do browser`;
+}
+async function abrirPrecisao(x, y) {
+  const img = $('vista').querySelector('img');
+  if (!img || !img.complete || !img.naturalWidth) return;
+  try { imagemPrecisao = await createImageBitmap(img); }
+  catch { const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0); imagemPrecisao = c; }
+  const w = imagemPrecisao.width, h = imagemPrecisao.height, cw = Math.min(200, w), ch = Math.min(133, h);
+  pontoPrecisao = { x: limitar(x, 0, w - 1), y: limitar(y, 0, h - 1) };
+  recortePrecisao = { x: limitar(pontoPrecisao.x - cw / 2, 0, w - cw), y: limitar(pontoPrecisao.y - ch / 2, 0, h - ch), w: cw, h: ch };
+  desenharPrecisao(); $('precisao').showModal();
+}
+function moverMiraPrecisao(ev) {
+  if (!imagemPrecisao || !recortePrecisao) return;
+  const c = $('precisaoCanvas'), b = c.getBoundingClientRect();
+  pontoPrecisao = { x: recortePrecisao.x + limitar((ev.clientX - b.left) / b.width, 0, 1) * recortePrecisao.w,
+    y: recortePrecisao.y + limitar((ev.clientY - b.top) / b.height, 0, 1) * recortePrecisao.h };
+  desenharPrecisao();
+}
+$('browserPrecision').onclick = () => {
+  modoPrecisao = !modoPrecisao;
+  $('browserPrecision').setAttribute('aria-pressed', String(modoPrecisao));
+  $('browserPrecision').classList.toggle('p', modoPrecisao);
+  $('browserPrecision').textContent = modoPrecisao ? 'Precisão: ligada' : 'Precisão';
+  $('estadoControlo').textContent = modoPrecisao ? 'Toque no alvo da imagem; depois posicione a mira ampliada e confirme.' : 'Toque na imagem para clicar diretamente.';
+};
 $('vista').addEventListener('click', ev => {
   const img = $('vista').querySelector('img'); if (!img || !sessaoBrowser?.human) return;
   const r = img.getBoundingClientRect(), scale = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
   const w = img.naturalWidth * scale, h = img.naturalHeight * scale, ox = (r.width - w) / 2, oy = (r.height - h) / 2;
   const x = (ev.clientX - r.left - ox) / scale, y = (ev.clientY - r.top - oy) / scale;
   if (x < 0 || y < 0 || x > img.naturalWidth || y > img.naturalHeight) return;
-  comandoBrowser({ t: 'click', x, y }).catch(e => add('erro', 'Não foi possível clicar no browser: ' + e.message));
+  if (modoPrecisao) void abrirPrecisao(x, y).catch(e => add('erro', 'Não foi possível ampliar o ponto: ' + e.message));
+  else comandoBrowser({ t: 'click', x, y }).catch(e => add('erro', 'Não foi possível clicar no browser: ' + e.message));
 });
+$('precisaoCanvas').addEventListener('pointerdown', ev => { arrastarPrecisao = true; $('precisaoCanvas').setPointerCapture(ev.pointerId); moverMiraPrecisao(ev); });
+$('precisaoCanvas').addEventListener('pointermove', ev => { if (arrastarPrecisao) moverMiraPrecisao(ev); });
+$('precisaoCanvas').addEventListener('pointerup', () => { arrastarPrecisao = false; });
+$('precisaoCanvas').addEventListener('pointercancel', () => { arrastarPrecisao = false; });
+$('cancelarPrecisao').onclick = () => $('precisao').close();
+$('precisao').addEventListener('close', () => { if (imagemPrecisao && imagemPrecisao.close) imagemPrecisao.close(); imagemPrecisao = null; recortePrecisao = null; pontoPrecisao = null; arrastarPrecisao = false; });
+$('confirmarCliquePrecisao').onclick = async () => {
+  if (!pontoPrecisao) return;
+  const p = { x: Math.round(pontoPrecisao.x), y: Math.round(pontoPrecisao.y) };
+  try { await comandoBrowser({ t: 'click', ...p }); $('precisao').close(); addPasso('pointer', `Clique enviado no ponto X ${p.x}, Y ${p.y} do browser.`); }
+  catch (e) { add('erro', 'Não foi possível clicar no browser: ' + e.message); }
+};
 $('browserType').onclick = async () => {
   const text = $('browserText').value; if (!text) return;
   try { await comandoBrowser({ t: 'type', text }); $('browserText').value = ''; } catch (e) { add('erro', e.message); }

@@ -7,7 +7,7 @@ A app controla um browser Chrome executado no GitHub Actions. A interface de IA 
 1. Ativa o GitHub Actions no repositório e confirma que o workflow `browser` está presente em `.github/workflows/browser.yml`.
 2. Cria um token GitHub com acesso apenas a este repositório e permissões **Actions: Read and write** e **Contents: Read and write**. Guarda-o nas Definições da app, juntamente com `Danielcosta78/Ia-navegador`.
 3. Mantém a branch `controlo-manual` selecionada para esta versão. A app inicia o workflow nessa branch; a branch `results` é criada automaticamente na primeira execução.
-4. Abre uma página pela app. Para assumir o browser, toca em **Controlo**; a imagem e os controlos aparecem na própria app.
+4. Abre uma página pela app. Para assumir o browser, toca em **Controlo**; a imagem e os controlos aparecem na própria app. Toca diretamente na imagem para clicar; para alvos pequenos, ativa **Precisão**, toca aproximadamente no alvo, ajusta a mira na ampliação 3× e confirma.
 
 ## Canal GitHub
 
