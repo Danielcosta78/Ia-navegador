@@ -1,4 +1,5 @@
 name: browser
+run-name: browser
 
 on:
   workflow_dispatch:
@@ -11,38 +12,57 @@ on:
         required: false
         default: ''
       script:
-        description: JS em base64 com acesso a page
+        description: JavaScript em base64 (nunca incluir credenciais)
+        required: false
+        default: ''
+      manual:
+        description: Controlo manual (true ou false)
+        required: false
+        default: 'false'
+      h:
+        description: SHA-256 da chave de controlo temporária
         required: false
         default: ''
 
 permissions:
   contents: write
 
+env:
+  NODE_OPTIONS: --unhandled-rejections=strict
+
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ inputs.manual == 'true' && 'controlo-manual' || github.sha }}
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      # O Chrome já vem instalado no runner
       - run: npm i playwright-core
 
-      # Este passo corre o código da tarefa e NÃO tem acesso ao token
+      - name: Instalar cloudflared
+        if: ${{ inputs.manual == 'true' || inputs.script != '' }}
+        continue-on-error: true
+        run: |
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared --version
+
       - name: Correr navegador
         run: node browser/run.js
         env:
           TASK_ID: ${{ inputs.task_id }}
           URL: ${{ inputs.url }}
           SCRIPT_B64: ${{ inputs.script }}
+          MANUAL: ${{ inputs.manual }}
+          H: ${{ inputs.h }}
 
-      # O token automático do GitHub só é usado aqui, para guardar o resultado
       - name: Guardar resultado
         if: always()
         env:
@@ -61,7 +81,6 @@ jobs:
           fi
           mkdir -p results
           cp /tmp/out/* results/ 2>/dev/null || true
-          # manter só os últimos 50 resultados
           for f in $(ls results/*.json 2>/dev/null | sort | head -n -50); do
             rm -f "$f" "${f%.json}.jpg"
           done

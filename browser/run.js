@@ -21,6 +21,8 @@ const TOKEN = crypto.randomBytes(18).toString('hex');
 let browser, page, atual;
 let humano = false, devolvido = false, viu = false, ultimoPing = 0, pausaMs = 0;
 let servidorP = null, tunel = null, srv = null, fotoP = null;
+let credencialPendente = null;
+const segredos = [];
 let registar = () => {};
 
 // Deteta captcha ou verificação de "és humano" (ignora o selo pequeno do reCAPTCHA invisível)
@@ -99,7 +101,9 @@ function atender(req, res) {
   const cab = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Referrer-Policy': 'no-referrer' };
   if (!caminho.startsWith(prefixo)) { res.writeHead(404, cab); return res.end(); }
   const rota = caminho.slice(prefixo.length);
-  const json = (c, o) => { res.writeHead(c, { ...cab, 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-S' };
+  if (req.method === 'OPTIONS' && rota === 'credenciais') { res.writeHead(204, { ...cab, ...cors }); return res.end(); }
+  const json = (c, o) => { res.writeHead(c, { ...cab, ...(rota === 'credenciais' ? cors : {}), 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (req.method === 'GET' && rota === '') {
     res.writeHead(200, { ...cab, 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(fs.readFileSync(__dirname + '/controlo.html'));
@@ -114,6 +118,29 @@ function atender(req, res) {
         'X-Url': encodeURIComponent(paginaAtiva().url()) });
       res.end(b);
     });
+  }
+  if (req.method === 'POST' && rota === 'credenciais') {
+    if (!chaveCerta(req)) return json(401, { erro: 'chave inválida' });
+    let corpo = '';
+    req.on('data', (c) => { corpo += c; if (corpo.length > 8192) req.destroy(); });
+    req.on('end', () => {
+      try {
+        const d = JSON.parse(corpo || '{}');
+        const pendente = credencialPendente;
+        if (!pendente) return json(409, { erro: 'não há pedido de credenciais pendente' });
+        if (String(d.host || '').toLowerCase() !== pendente.host) return json(400, { erro: 'o domínio não corresponde ao pedido' });
+        credencialPendente = null;
+        clearTimeout(pendente.timer);
+        if (d.error) { pendente.reject(new Error(String(d.error).slice(0, 200))); return json(200, { ok: true }); }
+        const username = String(d.username || '').slice(0, 1000);
+        const password = String(d.password || '').slice(0, 2000);
+        if (!username || !password) { pendente.reject(new Error('A credencial guardada está incompleta.')); return json(400, { erro: 'credencial incompleta' }); }
+        segredos.push(username, password);
+        pendente.resolve({ username, password });
+        json(200, { ok: true });
+      } catch { json(400, { erro: 'pedido de credenciais inválido' }); }
+    });
+    return;
   }
   if (req.method === 'POST' && rota === 'ev') {
     let corpo = '';
@@ -130,42 +157,47 @@ function atender(req, res) {
 }
 
 async function esperarControlo(link) {
-  const limite = Date.now() + 50000;
+  const limite = Date.now() + 120000;
   let ultimoErro = 'o endereço ainda não respondeu';
+  let tentativa = 0;
   while (Date.now() < limite) {
     try {
       const r = await fetch(link, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
       const html = await r.text();
       if (r.status === 200 && html.includes('<title>Controlo do browser</title>')) return;
       ultimoErro = 'resposta HTTP ' + r.status + ' sem a página de controlo';
-    } catch (e) { ultimoErro = String(e.message || e).slice(0, 160); }
-    await new Promise((res) => setTimeout(res, 2000));
+    } catch (e) { ultimoErro = String(e.cause?.message || e.message || e).slice(0, 160); }
+    tentativa++;
+    await new Promise((res) => setTimeout(res, Math.min(5000, 1000 * Math.ceil(tentativa / 2))));
   }
-  throw new Error('O túnel Cloudflare não conseguiu carregar a página de controlo (' + ultimoErro + ').');
+  throw new Error('O túnel Cloudflare não conseguiu carregar a página de controlo em 120 segundos (' + ultimoErro + ').');
 }
 
 function abrirControlo() {
   if (!servidorP) servidorP = new Promise((ok, no) => {
     let resolvido = false, anunciado = false;
+    let cloudflaredLog = '';
     srv = http.createServer(atender);
     srv.listen(0, '127.0.0.1', () => {
       const porta = srv.address().port;
       tunel = spawn('/tmp/cloudflared', ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', 'http://127.0.0.1:' + porta],
         { stdio: ['ignore', 'pipe', 'pipe'] });
       const ler = (b) => {
-        const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(String(b));
+        const texto = String(b);
+        cloudflaredLog = (cloudflaredLog + texto).slice(-3000);
+        const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(texto);
         if (m && !anunciado) {
           anunciado = true;
           const link = m[0] + '/c/' + TOKEN + '/';
           esperarControlo(link).then(() => { if (!resolvido) { resolvido = true; ok(link); } })
-            .catch((e) => { if (!resolvido) { resolvido = true; no(e); } });
+            .catch((e) => { if (!resolvido) { resolvido = true; no(new Error(e.message + (cloudflaredLog ? ' cloudflared: ' + cloudflaredLog.trim() : ''))); } });
         }
       };
       tunel.stdout.on('data', ler);
       tunel.stderr.on('data', ler);
       tunel.on('error', (e) => { if (!resolvido) { resolvido = true; no(new Error('Não consegui iniciar o túnel: ' + e.message)); } });
-      tunel.on('exit', () => { if (!resolvido) { resolvido = true; no(new Error('O túnel fechou antes de ficar pronto.')); } });
-      setTimeout(() => { if (!resolvido) { resolvido = true; no(new Error('O túnel demorou mais de 60 segundos a disponibilizar a página de controlo.')); } }, 60000);
+      tunel.on('exit', (code, signal) => { if (!resolvido) { resolvido = true; no(new Error('O túnel fechou antes de ficar pronto (código ' + code + ', sinal ' + signal + '). ' + cloudflaredLog.trim())); } });
+      setTimeout(() => { if (!resolvido) { resolvido = true; no(new Error('O túnel demorou mais de 125 segundos a disponibilizar a página de controlo. ' + cloudflaredLog.trim())); } }, 125000);
     });
   });
   return servidorP;
@@ -211,6 +243,37 @@ async function pedirAjuda(motivo = 'Preciso de ajuda') {
   return 'O utilizador resolveu e devolveu o controlo.';
 }
 
+// As credenciais são pedidas à app através do túnel temporário, nunca via IA ou inputs do workflow.
+async function pedirCredenciais(host) {
+  const dominio = String(host || '').trim().toLowerCase().replace(/\.$/, '');
+  if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(dominio))
+    throw new Error('O pedido de credenciais tem de indicar o domínio do site.');
+  let atual;
+  try { atual = new URL(paginaAtiva().url()); } catch { throw new Error('Não há uma página segura aberta para usar credenciais.'); }
+  if (atual.protocol !== 'https:' || atual.hostname.toLowerCase() !== dominio)
+    throw new Error('As credenciais só podem ser pedidas para o hostname HTTPS atualmente aberto (' + atual.hostname + ').');
+  if (!CHAVE_H) throw new Error('Cofre de credenciais indisponível: falta a chave temporária do controlo.');
+  if (credencialPendente) throw new Error('Já existe um pedido de credenciais pendente.');
+  const link = await abrirControlo();
+  const credenciais = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (credencialPendente) credencialPendente = null;
+      reject(new Error('A app não disponibilizou credenciais para ' + dominio + ' a tempo.'));
+    }, 120000);
+    credencialPendente = { host: dominio, resolve, reject, timer };
+  });
+  try {
+    await avisar('CREDENCIAIS:' + dominio, link);
+    return await credenciais;
+  } catch (e) {
+    if (credencialPendente?.host === dominio) {
+      clearTimeout(credencialPendente.timer);
+      credencialPendente = null;
+    }
+    throw e;
+  }
+}
+
 // Se houver captcha ou verificação, pede ajuda. Devolve true se teve de pedir
 async function seBloqueado() {
   const p = paginaAtiva();
@@ -249,21 +312,22 @@ async function seBloqueado() {
       if (TARGET) await page.goto(TARGET, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch((e) => log('goto: ' + e.message));
       await pedirAjuda('Pediste para assumir o controlo do browser');
     } else if (SCRIPT_B64) {
-      // O script recebe (page, context, log, pedirAjuda, seBloqueado) e pode devolver um valor
+      // O script recebe helpers para pedir ajuda, detetar bloqueios e obter credenciais sem expô-las à IA.
       const code = Buffer.from(SCRIPT_B64, 'base64').toString('utf8');
-      const fn = new AsyncFunction('page', 'context', 'log', 'pedirAjuda', 'seBloqueado', code);
-      // O limite de 2 minutos não conta o tempo em que tens o controlo
+      const fn = new AsyncFunction('page', 'context', 'log', 'pedirAjuda', 'seBloqueado', 'pedirCredenciais', code);
+      // O limite de 6 minutos não conta o tempo em que tiveste o controlo.
       const inicio = Date.now();
       let temporizador;
       const limite = new Promise((_, no) => {
         temporizador = setInterval(() => {
-          if (Date.now() - inicio - pausaMs > 120000)
-            no(new Error('O script demorou mais de 2 minutos (sem contar o tempo em que tiveste o controlo).'));
+          if (Date.now() - inicio - pausaMs > 360000)
+            no(new Error('O script demorou mais de 6 minutos (sem contar o tempo em que tiveste o controlo).'));
         }, 1000);
       });
       let returned;
+      const consoleSeguro = Object.freeze({ log() {}, info() {}, warn() {}, error() {}, debug() {} });
       try {
-        returned = await Promise.race([fn(page, context, log, pedirAjuda, seBloqueado), limite]);
+        returned = await Promise.race([fn(page, context, log, pedirAjuda, seBloqueado, pedirCredenciais, consoleSeguro), limite]);
       } finally {
         clearInterval(temporizador);
       }
@@ -295,7 +359,8 @@ async function seBloqueado() {
           return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
         };
         const nome = (e) =>
-          (e.innerText || e.value || e.getAttribute('aria-label') || e.placeholder || e.title || e.alt || e.name || '')
+          (e.matches('input[type="password"]') ? (e.getAttribute('aria-label') || e.placeholder || e.title || e.name || '') :
+            (e.innerText || e.value || e.getAttribute('aria-label') || e.placeholder || e.title || e.alt || e.name || ''))
             .replace(/\s+/g, ' ').trim().slice(0, 80);
         return [...document.querySelectorAll('a[href],button,input,select,textarea,[role=button],[role=link]')]
           .filter(visivel).slice(0, 60)
@@ -306,15 +371,28 @@ async function seBloqueado() {
             href: e.tagName === 'A' ? e.href.slice(0, 120) : '',
           }));
       }).catch(() => []);
-      const shot = await alvo.screenshot({ type: 'jpeg', quality: 60 });
-      fs.writeFileSync(`/tmp/out/${TASK_ID}.jpg`, shot);
-      result.screenshot = true;
+      if (!segredos.length) {
+        const shot = await alvo.screenshot({ type: 'jpeg', quality: 60 });
+        fs.writeFileSync(`/tmp/out/${TASK_ID}.jpg`, shot);
+        result.screenshot = true;
+      }
     }
   } catch {}
 
   try { if (browser) await browser.close(); } catch {}
+  if (credencialPendente) {
+    clearTimeout(credencialPendente.timer);
+    credencialPendente.reject(new Error('O browser terminou antes de receber as credenciais.'));
+    credencialPendente = null;
+  }
   try { if (tunel) tunel.kill(); } catch {}
   try { if (srv) srv.close(); } catch {}
+  for (const segredo of segredos) {
+    if (typeof segredo !== 'string' || !segredo) continue;
+    const ocultar = (valor) => typeof valor === 'string' ? valor.split(segredo).join('[credencial protegida]') :
+      Array.isArray(valor) ? valor.map(ocultar) : valor && typeof valor === 'object' ? Object.fromEntries(Object.entries(valor).map(([k, v]) => [k, ocultar(v)])) : valor;
+    for (const k of Object.keys(result)) result[k] = ocultar(result[k]);
+  }
   fs.writeFileSync(`/tmp/out/${TASK_ID}.json`, JSON.stringify(result));
   process.exit(0);
 })();
