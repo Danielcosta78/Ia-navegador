@@ -4,10 +4,10 @@ const http = require('http');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const { TASK_ID, URL: RAW_TARGET, SCRIPT_B64, MANUAL } = process.env;
-// O tópico do ntfy só é usado aqui; tira-se do ambiente depois de lido
-const NTFY = (process.env.NTFY_TOPIC || '').trim();
-delete process.env.NTFY_TOPIC;
+const { TASK_ID, URL: RAW_TARGET, SCRIPT_B64, MANUAL, H } = process.env;
+// H = SHA-256 da chave que a app gerou para esta tarefa. A chave em si nunca chega aqui:
+// só quem abrir o link a partir da app a conhece, e é o que dá acesso ao controlo.
+const CHAVE_H = /^[a-f0-9]{64}$/.test(H || '') ? H : '';
 const MODO_MANUAL = MANUAL === 'true';
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
@@ -85,18 +85,27 @@ async function aplicar(e) {
   }
 }
 
+// A página de controlo é pública, mas tudo o resto exige a chave (cabeçalho X-S)
+function chaveCerta(req) {
+  const s = String(req.headers['x-s'] || '');
+  if (!CHAVE_H || !/^[a-f0-9]{16,64}$/.test(s)) return false;
+  const h = crypto.createHash('sha256').update(s).digest('hex');
+  return crypto.timingSafeEqual(Buffer.from(h), Buffer.from(CHAVE_H));
+}
+
 function atender(req, res) {
   const prefixo = '/c/' + TOKEN + '/';
   const caminho = (req.url || '').split('?')[0];
   const cab = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Referrer-Policy': 'no-referrer' };
   if (!caminho.startsWith(prefixo)) { res.writeHead(404, cab); return res.end(); }
-  ultimoPing = Date.now();
   const rota = caminho.slice(prefixo.length);
   const json = (c, o) => { res.writeHead(c, { ...cab, 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (req.method === 'GET' && rota === '') {
     res.writeHead(200, { ...cab, 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(fs.readFileSync(__dirname + '/controlo.html'));
   }
+  if (!chaveCerta(req)) return json(401, { erro: 'chave inválida' });
+  ultimoPing = Date.now();
   if (req.method === 'GET' && rota === 'shot') {
     viu = true;
     return foto().then((b) => {
@@ -142,19 +151,20 @@ function abrirControlo() {
   return servidorP;
 }
 
+// Envia o endereço do túnel para a app (que está à espera). Não leva a chave: a app é que a junta
 async function avisar(motivo, link) {
-  const r = await fetch('https://ntfy.sh/' + encodeURIComponent(NTFY), {
+  const r = await fetch('https://ntfy.sh/agw-' + TASK_ID, {
     method: 'POST',
-    headers: { Title: 'Agente Web precisa de ti', Priority: 'high', Tags: 'raised_hand', Click: link, Actions: 'view, Assumir controlo, ' + link },
-    body: String(motivo).slice(0, 300) + '\nToca para assumir o controlo do browser.',
+    headers: { Title: 'Agente Web precisa de ti' },
+    body: link + '\n' + String(motivo).replace(/\s+/g, ' ').slice(0, 200),
   });
-  if (!r.ok) throw new Error('O ntfy recusou o aviso (' + r.status + ').');
+  if (!r.ok) throw new Error('Não consegui avisar a app (' + r.status + ').');
 }
 
-// Pára o script, avisa-te e espera que devolvas o controlo (máx. 20 min)
+// Pára o script, avisa a app e espera que devolvas o controlo (máx. 20 min)
 async function pedirAjuda(motivo = 'Preciso de ajuda') {
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(NTFY))
-    throw new Error('Controlo manual indisponível: falta o segredo NTFY_TOPIC no repositório (Settings > Secrets and variables > Actions).');
+  if (!CHAVE_H)
+    throw new Error('Controlo manual indisponível: a app não enviou a chave. Atualiza a app (index.html) e o workflow.');
   if (!page) throw new Error('Não há página aberta.');
   const t0 = Date.now();
   const link = await abrirControlo();
