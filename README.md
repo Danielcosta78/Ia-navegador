@@ -9,6 +9,10 @@ A app controla um browser Chrome executado no GitHub Actions. A interface de IA 
 3. Mantém a branch `controlo-manual` selecionada para esta versão. A app inicia o workflow nessa branch; a branch `results` é criada automaticamente na primeira execução.
 4. Abre uma página pela app. Para assumir o browser, toca em **Controlo**; a imagem e os controlos aparecem na própria app. Toca diretamente na imagem para clicar; para alvos pequenos, ativa **Precisão**, toca aproximadamente no alvo, ajusta a mira na ampliação 3× e confirma.
 
+## Histórico da conversa
+
+A app guarda localmente neste dispositivo as últimas 100 mensagens visíveis da conversa e restaura-as ao reabrir. O histórico não é enviado para o GitHub; escolher **Novo** apaga-o. A app restaura o contexto textual, mas não retoma automaticamente uma tarefa ou confirmação que estivesse em curso.
+
 ## Canal GitHub
 
 Durante uma pausa manual, o runner publica uma imagem JPEG reduzida e o estado em `results/<id>.jpg` e `results/<id>.json`. A app consulta o estado e envia eventos para `results/<id>.control.json`; o runner lê e executa os eventos. A atualização é periódica, por isso a interação pode ter alguns segundos de atraso. O botão **Devolver à IA** termina a pausa manual.
