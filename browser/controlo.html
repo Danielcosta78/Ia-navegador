@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0c0e13"><meta name="color-scheme" content="dark"><meta name="robots" content="noindex">
+<title>Controlo do browser</title>
+<style>
+:root{--bg:#0c0e13;--panel:#12151c;--card:#171b24;--line:#252a36;--txt:#e9ecf2;--dim:#8a93a6;--acc:#f6821f}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100dvh}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:6px;padding:8px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+#url{flex:1;min-width:0;font-size:12.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+button{cursor:pointer}
+.p{background:var(--acc);border-color:var(--acc);color:#1b1107;font-weight:600}
+input{flex:1;min-width:0;outline:none}
+input:focus{border-color:var(--acc)}
+#aviso{padding:10px 12px;background:#f6821f22;border-bottom:1px solid var(--line);font-size:13.5px}
+#aviso:empty{display:none}
+#vista{background:#000}
+#v{display:block;width:100%;height:auto;touch-action:manipulation}
+.barra{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--line);background:var(--panel)}
+.barra button{flex:1}
+body.ia button,body.ia input{opacity:.45;pointer-events:none}
+</style>
+</head>
+<body>
+<header>
+  <div id="url">a ligar...</div>
+  <button id="back" title="Voltar">&larr;</button>
+  <button id="rel" title="Recarregar">&#8635;</button>
+  <button class="p" id="fim">Devolver à IA</button>
+</header>
+<div id="aviso"></div>
+<div id="vista"><img id="v" alt="Ecrã do browser"></div>
+<div class="barra"><input id="txt" placeholder="Escrever no campo selecionado" autocomplete="off"><button id="esc">Escrever</button></div>
+<div class="barra"><button data-k="Enter">Enter</button><button data-k="Tab">Tab</button><button data-k="Backspace">&#9003;</button><button data-k="Escape">Esc</button><button id="up">&uarr;</button><button id="dn">&darr;</button></div>
+<div class="barra"><input id="ir" placeholder="Ir para endereço" inputmode="url" autocapitalize="off" autocomplete="off"><button id="irb">Ir</button></div>
+<script>
+const $ = id => document.getElementById(id);
+let humano = false, falhas = 0, acabou = false, ocupado = false;
+function aviso(t) { $('aviso').textContent = t || ''; }
+async function atualizar() {
+  if (ocupado || acabou) return;
+  ocupado = true;
+  try {
+    const r = await fetch('shot?' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('sem imagem');
+    falhas = 0;
+    humano = r.headers.get('x-modo') === 'humano';
+    $('url').textContent = decodeURIComponent(r.headers.get('x-url') || '');
+    const b = await r.blob(), antigo = $('v').src;
+    $('v').src = URL.createObjectURL(b);
+    if (antigo.startsWith('blob:')) URL.revokeObjectURL(antigo);
+    document.body.classList.toggle('ia', !humano);
+    aviso(humano ? '' : 'A IA está a trabalhar. Se precisar de ti outra vez, recebes novo aviso.');
+  } catch {
+    if (++falhas >= 6) { acabou = true; aviso('Sessão terminada. Já podes fechar esta página.'); }
+  }
+  ocupado = false;
+}
+async function ciclo() {
+  await atualizar();
+  if (!acabou) setTimeout(ciclo, humano ? 700 : 2500);
+}
+async function ev(o) {
+  try {
+    const r = await fetch('ev', { method: 'POST', body: JSON.stringify(o) });
+    if (r.status === 409) aviso('A IA tem o controlo neste momento.');
+    return r.ok;
+  } catch { return false; }
+  finally { setTimeout(atualizar, 400); }
+}
+$('v').onclick = e => {
+  if (!humano) return;
+  const v = $('v'), r = v.getBoundingClientRect();
+  ev({ t: 'click', x: (e.clientX - r.left) * v.naturalWidth / r.width, y: (e.clientY - r.top) * v.naturalHeight / r.height });
+};
+$('esc').onclick = async () => { const t = $('txt').value; if (!t) return; if (await ev({ t: 'type', text: t })) $('txt').value = ''; };
+$('txt').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('esc').click(); } };
+document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => ev({ t: 'key', key: b.dataset.k }));
+$('up').onclick = () => ev({ t: 'scroll', dy: -500 });
+$('dn').onclick = () => ev({ t: 'scroll', dy: 500 });
+$('back').onclick = () => ev({ t: 'back' });
+$('rel').onclick = () => ev({ t: 'reload' });
+$('irb').onclick = () => { const u = $('ir').value.trim(); if (u) { ev({ t: 'goto', url: u }); $('ir').value = ''; } };
+$('ir').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('irb').click(); } };
+$('fim').onclick = async () => { if (await ev({ t: 'done' })) aviso('Controlo devolvido à IA.'); };
+ciclo();
+</script>
+</body>
+</html>
