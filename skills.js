@@ -161,4 +161,8 @@ correr = function (t) {
   if (s) t += '\n(O utilizador pediu a skill "' + s.nome + '": chama usar_skill primeiro.)';
   return c0(t);
 };
+
+// Controlo manual do browser (ficheiro controlo.js)
+const sc = document.createElement('script');
+sc.src = 'controlo.js'; document.body.appendChild(sc);
 })();
