@@ -76,11 +76,13 @@ $('ecra').appendChild(selo);
 // ── Estado: bloqueio até a ação estar concluída e campo de texto selecionado ──
 const frases = { click: 'A clicar', type: 'A escrever', key: 'A premir a tecla', scroll: 'A deslocar a página', back: 'A voltar atrás',
   reload: 'A recarregar a página', goto: 'A abrir o endereço', done: 'A devolver o controlo à IA' };
-let pend = null, aviso = '', avisoTimer = 0;
+const NAVEGACAO = { goto: 1, reload: 1, back: 1 };                       // páginas lentas demoram mais
+const LIMITE_ENVIO = 40000, LIMITE_ACAO = 50000, LIMITE_NAVEGACAO = 100000;
+let pend = null, aviso = '', avisoTimer = 0, falhas = 0;
 let campos = [], campoAtivo = false, focoPorToque = false; // campos de texto visíveis no browser remoto
 let ultimoToque = null, marca = null, marcaRect = null;    // onde tocaste e o campo destacado
 function texto2() {
-  if (pend) return (frases[pend.t] || 'A executar') + '… aguarda um momento.';
+  if (pend) return (frases[pend.t] || 'A executar') + '… aguarda um momento' + (NAVEGACAO[pend.t] ? ' (páginas lentas podem demorar até 1 minuto).' : '.');
   if (aviso) return aviso;
   if (prec.getAttribute('aria-pressed') === 'true') return 'Precisão ligada: toca no alvo e confirma o clique.';
   if (campoAtivo) return 'Campo de texto selecionado — escreve e carrega em Enviar.';
@@ -101,9 +103,13 @@ function mostrarAviso(t, ms) {
 }
 function libertar(semResposta) {
   if (!pend) return;
-  clearTimeout(pend.timer); pend = null;
-  if (semResposta) mostrarAviso('O browser não respondeu a tempo. Podes tentar outra vez.', 6000);
-  else mostrarAviso('Concluído ✓', 1500);
+  const t = pend.t; clearTimeout(pend.timer); pend = null;
+  if (semResposta) {
+    falhas++;
+    mostrarAviso(falhas >= 2 ? 'O browser parece ter parado. Abre ⋯ › Controlo para o reiniciar.'
+      : NAVEGACAO[t] ? 'A página está a demorar a carregar. Espera uns segundos e, se não aparecer, tenta outra vez.'
+      : 'O browser não respondeu a tempo. Podes tentar outra vez.', 8000);
+  } else { falhas = 0; mostrarAviso('Concluído ✓', 1500); }
   atualizar();
 }
 
@@ -168,11 +174,16 @@ comandoBrowser = function (evento) {
     ultimoToque = null; apagarCampo(); // a página mexeu: o contorno antigo já não serve
   }
   const meu = pend = { t, n: 0, enviado: 0, timer: 0 };
+  // Se o envio para o GitHub encravar, os botões não podem ficar bloqueados para sempre
+  meu.timer = setTimeout(() => { libertar(true); aposAcao(); }, LIMITE_ENVIO);
   atualizar();
   return original(evento).then(r => {
-    if (pend === meu) { meu.n = sequenciaControlo; meu.enviado = Date.now(); meu.timer = setTimeout(() => { libertar(true); aposAcao(); }, 45000); }
+    if (pend === meu) {
+      clearTimeout(meu.timer); meu.n = sequenciaControlo; meu.enviado = Date.now();
+      meu.timer = setTimeout(() => { libertar(true); aposAcao(); }, NAVEGACAO[t] ? LIMITE_NAVEGACAO : LIMITE_ACAO);
+    }
     return r;
-  }, e => { if (pend === meu) { clearTimeout(avisoTimer); pend = null; apagarCampo(); atualizar(); } throw e; });
+  }, e => { if (pend === meu) { clearTimeout(meu.timer); clearTimeout(avisoTimer); pend = null; apagarCampo(); atualizar(); } throw e; });
 };
 
 // A ação termina quando o browser confirma (ack) o comando e a imagem nova chega
@@ -201,8 +212,48 @@ window.addEventListener('resize', posicionar);
 if (window.visualViewport) window.visualViewport.addEventListener('resize', posicionar);
 prec.addEventListener('click', () => setTimeout(atualizar, 0));
 new MutationObserver(() => {
-  if (caixa.hidden) { if (pend) { clearTimeout(pend.timer); pend = null; } aviso = ''; campos = []; campoAtivo = false; focoPorToque = false; ultimoToque = null; apagarCampo(); }
+  if (caixa.hidden) { if (pend) { clearTimeout(pend.timer); pend = null; } aviso = ''; falhas = 0; campos = []; campoAtivo = false; focoPorToque = false; ultimoToque = null; apagarCampo(); }
   atualizar();
 }).observe(caixa, { attributes: true, attributeFilter: ['hidden'] });
 atualizar();
+
+// ── Assumir o controlo: só avisa de uma tarefa em curso se ela existir mesmo ──
+// tipoTarefa: 'ia' = a IA está a trabalhar · 'controlo' = o browser de controlo está a arrancar · '' = nada
+let tipoTarefa = '';
+const correrAntes = correr;
+correr = async function () {
+  tipoTarefa = 'ia';
+  try { return await correrAntes.apply(this, arguments); }
+  finally { if (!ativo && tipoTarefa === 'ia') tipoTarefa = ''; }
+};
+$('ctrlBtn').onclick = async () => {
+  if (!cfg.token || !cfg.repo) { abrirCfg(); return; }
+  if (sessaoBrowser && sessaoBrowser.human) {
+    if (falhas === 0) { $('controlos').hidden = false; addPasso('pointer', 'O controlo do browser já está ativo: usa os botões por baixo da imagem.'); return; }
+    // o browser deixou de responder: reiniciar em vez de ficar preso
+    if (!confirm('O browser deixou de responder. Queres reiniciar o controlo?')) return;
+    parar(); sessaoBrowser = null; $('controlos').hidden = true;
+  } else if (ativo && tipoTarefa === 'controlo') {
+    addPasso('clock', 'O browser ainda está a arrancar (pode demorar cerca de 1 minuto). Aguarda ou carrega em Parar.'); return;
+  } else if (ativo && tipoTarefa === 'ia') {
+    if (!confirm('A IA ainda está a trabalhar numa tarefa. Queres parar a IA e assumir o controlo do browser?')) return;
+    parar(); add('passo', 'Tarefa da IA parada.');
+  } else if (ativo) {
+    parar(); // ligação antiga ao browser, sem tarefa real: descarta-se em vez de bloquear
+  }
+  limparTarefaBrowser(); // referência a uma tarefa antiga que já não serve
+  const alvo = urlAtualBrowser();
+  if (!alvo) { add('erro', 'Ainda não há uma página aberta para assumir. Abre primeiro uma página no browser da IA; depois toca em Controlo.'); return; }
+  const meu = ++turno;
+  ativo = true; tipoTarefa = 'controlo'; botao();
+  addPasso('pointer', 'A iniciar o controlo do browser pela branch results do GitHub (pode demorar cerca de 1 minuto).');
+  try {
+    const r = await correrNavegador(alvo, '', meu, { manual: true });
+    if (r && meu === turno) {
+      mostrar(r.data, r.blob);
+      if (r.data.error) add('erro', r.data.error); else addPasso('pointer', 'Controlo concluído.');
+    }
+  } catch (e) { if (meu === turno) add('erro', e.message); }
+  finally { if (meu === turno) { ativo = false; tipoTarefa = ''; botao(); } }
+};
 })();
