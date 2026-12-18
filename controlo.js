@@ -1,5 +1,5 @@
-// controlo.js — controlo manual do browser mais simples: estado claro, teclado nos campos de texto
-// e botões bloqueados até a ação terminar. Carregado pelo skills.js (depois do script principal).
+// controlo.js — controlo manual do browser mais simples: estado claro, teclado nos campos de texto,
+// marca visível onde tocaste e botões bloqueados até a ação terminar. Carregado pelo skills.js.
 (() => {
 'use strict';
 if (window.__controloUI) return; window.__controloUI = 1;
@@ -28,6 +28,11 @@ document.head.insertAdjacentHTML('beforeend', '<style>' +
 '#controlos.ocupado .estado{color:var(--txt)}' +
 '#ecra.ocupado #vista{cursor:progress}#ecra.ocupado #vista img{opacity:.7}' +
 '.selo-ocupado{position:absolute;right:10px;bottom:10px;z-index:3;display:flex;align-items:center;gap:7px;padding:5px 10px;border-radius:999px;background:#000b;border:1px solid var(--line2);font-size:12px;color:var(--txt)}' +
+/* marcas sobre a imagem: onde tocaste e qual é o campo selecionado */
+'.toque-marca{position:fixed;z-index:50;width:36px;height:36px;margin:-18px 0 0 -18px;border-radius:50%;border:2px solid var(--acc);background:#f6821f33;pointer-events:none;animation:ctrltoque .7s ease-out forwards}' +
+'@keyframes ctrltoque{from{transform:scale(.4);opacity:1}to{transform:scale(1.7);opacity:0}}' +
+'.campo-marca{position:fixed;z-index:49;box-sizing:border-box;pointer-events:none;border:2px solid var(--acc);border-radius:6px;box-shadow:0 0 0 3px #f6821f33}' +
+'.campo-marca.prev{border-style:dashed}' +
 '</style>');
 
 // ── Reorganiza os controlos existentes (os ids e os handlers mantêm-se) ──
@@ -73,6 +78,7 @@ const frases = { click: 'A clicar', type: 'A escrever', key: 'A premir a tecla',
   reload: 'A recarregar a página', goto: 'A abrir o endereço', done: 'A devolver o controlo à IA' };
 let pend = null, aviso = '', avisoTimer = 0;
 let campos = [], campoAtivo = false, focoPorToque = false; // campos de texto visíveis no browser remoto
+let ultimoToque = null, marca = null, marcaRect = null;    // onde tocaste e o campo destacado
 function texto2() {
   if (pend) return (frases[pend.t] || 'A executar') + '… aguarda um momento.';
   if (aviso) return aviso;
@@ -100,10 +106,45 @@ function libertar(semResposta) {
   else mostrarAviso('Concluído ✓', 1500);
   atualizar();
 }
-// Depois de cada ação: se o browser ficou com um campo de texto ativo, abre o teclado; se não, fecha-o
+
+// ── Marcas visuais sobre a imagem do browser ──
+const imagemVista = () => $('vista').querySelector('img,canvas');
+function paraEcra(x, y) { // pixels do browser remoto → pixels do ecrã
+  const im = imagemVista(); if (!im) return null;
+  const r = im.getBoundingClientRect(), w = im.naturalWidth || im.width || 1280, h = im.naturalHeight || im.height || 800;
+  return { x: r.left + x / w * r.width, y: r.top + y / h * r.height };
+}
+function ondaToque(x, y) {
+  const p = paraEcra(x, y); if (!p) return;
+  const d = document.createElement('div'); d.className = 'toque-marca';
+  d.style.left = p.x + 'px'; d.style.top = p.y + 'px';
+  document.body.appendChild(d); setTimeout(() => d.remove(), 750);
+}
+function posicionar() {
+  if (!marca || !marcaRect) return;
+  const a = paraEcra(marcaRect.x, marcaRect.y), b = paraEcra(marcaRect.x + marcaRect.w, marcaRect.y + marcaRect.h);
+  if (!a || !b) { marca.hidden = true; return; }
+  marca.hidden = false;
+  Object.assign(marca.style, { left: a.x + 'px', top: a.y + 'px', width: (b.x - a.x) + 'px', height: (b.y - a.y) + 'px' });
+}
+function apagarCampo() { if (marca) marca.remove(); marca = marcaRect = null; }
+function desenharCampo(rect, previsto) {
+  apagarCampo(); if (!rect) return;
+  marcaRect = rect; marca = document.createElement('div');
+  marca.className = 'campo-marca' + (previsto ? ' prev' : ''); document.body.appendChild(marca); posicionar();
+}
+const campoEm = (x, y) => campos.filter(c => x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h)
+  .sort((a, b) => a.w * a.h - b.w * b.h)[0];
+
+// Depois de cada ação: se o browser ficou com um campo de texto ativo, abre o teclado e destaca-o; se não, fecha-o
 function aposAcao() {
-  if (campoAtivo) { if (document.activeElement !== texto) { focoPorToque = true; texto.focus({ preventScroll: true }); } }
-  else if (focoPorToque && document.activeElement === texto) { texto.blur(); focoPorToque = false; }
+  if (campoAtivo) {
+    if (document.activeElement !== texto) { focoPorToque = true; texto.focus({ preventScroll: true }); }
+    desenharCampo((ultimoToque && campoEm(ultimoToque.x, ultimoToque.y)) || (campos.length === 1 ? campos[0] : null), false);
+  } else {
+    apagarCampo();
+    if (focoPorToque && document.activeElement === texto) { texto.blur(); focoPorToque = false; }
+  }
 }
 
 // Cada comando só é aceite quando o anterior terminou
@@ -112,18 +153,26 @@ comandoBrowser = function (evento) {
   if (pend) return Promise.reject(new Error('A ação anterior ainda não terminou.'));
   filaComandos = Promise.resolve(); // uma falha antiga não bloqueia comandos novos
   clearTimeout(avisoTimer); aviso = '';
-  // O foco tem de acontecer já, durante o toque, para o telemóvel abrir o teclado
-  if (evento && evento.t === 'click' && !$('precisao').open) {
-    const dentro = campos.some(c => evento.x >= c.x && evento.x <= c.x + c.w && evento.y >= c.y && evento.y <= c.y + c.h);
-    if (dentro) { focoPorToque = true; texto.focus({ preventScroll: true }); }
-    else if (focoPorToque && document.activeElement === texto) { texto.blur(); focoPorToque = false; }
+  const t = evento && evento.t;
+  if (t === 'click') {
+    ultimoToque = { x: evento.x, y: evento.y };
+    ondaToque(evento.x, evento.y); // mostra já onde clicaste
+    const c = campoEm(evento.x, evento.y);
+    desenharCampo(c, true); // contorno tracejado até o browser confirmar
+    // O foco tem de acontecer já, durante o toque, para o telemóvel abrir o teclado
+    if (!$('precisao').open) {
+      if (c) { focoPorToque = true; texto.focus({ preventScroll: true }); }
+      else if (focoPorToque && document.activeElement === texto) { texto.blur(); focoPorToque = false; }
+    }
+  } else if (t === 'scroll' || t === 'back' || t === 'reload' || t === 'goto' || (t === 'key' && evento.key !== 'Backspace')) {
+    ultimoToque = null; apagarCampo(); // a página mexeu: o contorno antigo já não serve
   }
-  const meu = pend = { t: evento && evento.t, n: 0, enviado: 0, timer: 0 };
+  const meu = pend = { t, n: 0, enviado: 0, timer: 0 };
   atualizar();
   return original(evento).then(r => {
     if (pend === meu) { meu.n = sequenciaControlo; meu.enviado = Date.now(); meu.timer = setTimeout(() => { libertar(true); aposAcao(); }, 45000); }
     return r;
-  }, e => { if (pend === meu) { clearTimeout(avisoTimer); pend = null; atualizar(); } throw e; });
+  }, e => { if (pend === meu) { clearTimeout(avisoTimer); pend = null; apagarCampo(); atualizar(); } throw e; });
 };
 
 // A ação termina quando o browser confirma (ack) o comando e a imagem nova chega
@@ -140,15 +189,19 @@ mostrar = function (d) {
         else if (Date.now() - p.enviado > 9000) { libertar(false); aposAcao(); } // browser antigo, sem confirmação
       } else atualizar();
     }
+    posicionar(); // a imagem foi substituída
   } catch {}
   return r;
 };
 
 // Enquanto está ocupado, toques na imagem são ignorados (sem mensagens de erro)
 $('vista').addEventListener('click', ev => { if (pend) { ev.stopImmediatePropagation(); ev.preventDefault(); } }, true);
+$('vista').addEventListener('scroll', posicionar, { passive: true });
+window.addEventListener('resize', posicionar);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', posicionar);
 prec.addEventListener('click', () => setTimeout(atualizar, 0));
 new MutationObserver(() => {
-  if (caixa.hidden) { if (pend) { clearTimeout(pend.timer); pend = null; } aviso = ''; campos = []; campoAtivo = false; focoPorToque = false; }
+  if (caixa.hidden) { if (pend) { clearTimeout(pend.timer); pend = null; } aviso = ''; campos = []; campoAtivo = false; focoPorToque = false; ultimoToque = null; apagarCampo(); }
   atualizar();
 }).observe(caixa, { attributes: true, attributeFilter: ['hidden'] });
 atualizar();
