@@ -9,7 +9,15 @@ document.head.insertAdjacentHTML('beforeend', '<style>' +
 '.plano div{padding:2px 0;color:var(--dim)}.plano .feito{color:var(--txt)}.plano .feito::first-letter{color:var(--acc)}' +
 '.sk-row{display:flex;align-items:flex-start;gap:8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;margin-top:6px}' +
 '.sk-row input{width:auto;margin-top:3px}.sk-row div{flex:1;min-width:0;overflow-wrap:anywhere}.sk-row small{display:block;color:var(--dim)}' +
-'.sk-row button{padding:5px 9px;color:var(--err)}#skTexto{height:140px}</style>');
+'.sk-row button{padding:5px 9px;color:var(--err)}#skTexto{height:140px}' +
+/* botões das janelas: compactos e organizados (Definições, Skills, Automações) */
+'dialog .ok{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}' +
+'dialog .ok button{flex:1 1 auto;padding:6px 11px;font-size:12.5px;line-height:1.3;border-radius:8px}' +
+'dialog .cfg-actions{position:sticky;bottom:-18px;z-index:2;display:flex;flex-wrap:nowrap;justify-content:flex-end;gap:6px;margin:14px -18px -18px;padding:9px 18px;background:var(--bg);border-top:1px solid var(--line)}' +
+'dialog .cfg-actions button{flex:0 0 auto;min-width:76px;padding:6px 14px;font-size:13px}' +
+'dialog .cfg-actions button:not(.p){background:transparent;border-color:transparent;color:var(--dim)}' +
+'dialog .cfg-actions button:not(.p):hover{background:var(--card);color:var(--txt)}' +
+'</style>');
 
 let skills = [];
 try { skills = JSON.parse(localStorage.getItem(K) || '[]').filter(s => s && s.nome && s.instrucoes); } catch {}
@@ -50,7 +58,8 @@ document.body.insertAdjacentHTML('beforeend',
 '<label>Nome</label><input id="skNome" placeholder="ex.: comparar-precos" autocapitalize="off">' +
 '<label>Quando usar (descrição curta)</label><input id="skDesc" maxlength="200">' +
 '<label>Instruções (podes colar um SKILL.md inteiro)</label><textarea id="skTexto"></textarea>' +
-'<div class="ok"><button type="button" class="p" id="skGuardar">Guardar skill</button><button type="button" id="skImportar">Importar ficheiros</button><button type="button" id="skExportar">Exportar</button><button type="button" id="skFechar">Sair</button></div>' +
+'<div class="ok"><button type="button" id="skImportar">Importar ficheiros</button><button type="button" id="skExportar">Exportar</button></div>' +
+'<div class="ok cfg-actions"><button type="button" id="skFechar">Sair</button><button type="button" class="p" id="skGuardar">Guardar skill</button></div>' +
 '<input id="skFicheiro" type="file" accept=".md,.txt,.json" multiple hidden></dialog>');
 
 function desenhar() {
