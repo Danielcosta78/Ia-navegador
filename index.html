@@ -12,12 +12,17 @@
 body{background:var(--bg);color:var(--txt);font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;height:100dvh;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased}
 svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-header{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
-.logo{display:flex;align-items:center;gap:11px;flex:1;min-width:0;font-weight:650;letter-spacing:-.01em;line-height:1.2}
-.logo small{display:block;font-size:12px;font-weight:450;color:var(--dim);letter-spacing:0}
-.mk{width:32px;height:32px;border-radius:10px;background:var(--acc);color:#1b1107;display:grid;place-items:center;flex:none}
+header{display:flex;flex-wrap:nowrap;align-items:center;gap:2px;padding:6px 10px;position:relative;background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:9px;flex:1;min-width:0;font-weight:650;letter-spacing:-.01em;line-height:1.2}
+.logo small{display:none}
+.mk{width:28px;height:28px;border-radius:9px;background:var(--acc);color:#1b1107;display:grid;place-items:center;flex:none}
 header button{display:flex;align-items:center;gap:7px;padding:8px 11px;background:transparent;border-color:transparent;color:var(--dim);font-size:13.5px;font-weight:500}
 header button:hover{background:var(--card);color:var(--txt)}
+header>button{padding:7px}
+header>button span{display:none}
+#maisMenu{position:absolute;right:10px;top:calc(100% + 4px);z-index:20;background:var(--panel);border:1px solid var(--line2);border-radius:12px;padding:6px;min-width:190px;box-shadow:0 12px 30px #000a;display:flex;flex-direction:column;gap:2px}
+#maisMenu button{justify-content:flex-start;width:100%;padding:9px 11px}
+#maisMenu button span{display:inline}
 button,input,select,textarea{font:inherit;color:inherit}
 button{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 14px;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
 button:hover{border-color:var(--line2)}
@@ -64,7 +69,6 @@ dialog label{display:block;font-size:13px;color:var(--dim);margin:14px 0 6px}
 dialog input,dialog select{width:100%}
 dialog textarea{width:100%;height:80px}
 dialog .tar{border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:10px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg)}
-@media(max-width:560px){header button span{display:none}header button{padding:9px}}
 .md{white-space:normal;line-height:1.55}
 .md>:first-child{margin-top:0!important}.md>:last-child{margin-bottom:0!important}
 .md p{margin:.6em 0}
@@ -98,14 +102,13 @@ dialog{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 dialog::backdrop{background:#000a}
 dialog label{display:block;font-size:13px;color:var(--dim);margin:13px 0 5px}
 dialog input,dialog select{width:100%}
-header{flex-wrap:wrap;gap:6px}
 dialog textarea{width:100%;height:80px}
 dialog .tar{border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:10px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
 .vault{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}.vault p{font-size:12px;color:var(--dim);margin-top:5px}.vault-list{display:grid;gap:6px;margin-top:10px}.vault-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px}.vault-row span{overflow-wrap:anywhere}.vault-row button{padding:5px 9px;color:var(--err)}#vaultState{font-size:12px;color:var(--dim);margin-top:8px}
 </style>
 </head>
 <body>
-<header><div class="logo"><span class="mk"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4l6 16 2.5-6.5L20 11z"/></svg></span><div>Agente Web<small>Browser controlado por IA</small></div></div><button id="ctrlBtn" title="Assumir controlo"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4l6 16 2.5-6.5L20 11z"/></svg><span>Controlo</span></button><button id="autoBtn" title="Automações"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Automações</span></button><button id="novo" title="Novo"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Novo</span></button><button id="cfgBtn" title="Definições"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Definições</span></button></header>
+<header><div class="logo"><span class="mk"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4l6 16 2.5-6.5L20 11z"/></svg></span><div>Agente Web<small>Browser controlado por IA</small></div></div><button id="novo" title="Novo"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Novo</span></button><button id="maisBtn" type="button" title="Mais"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></button><button id="cfgBtn" title="Definições"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Definições</span></button><div id="maisMenu" hidden><button id="ctrlBtn" title="Assumir controlo"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4l6 16 2.5-6.5L20 11z"/></svg><span>Controlo</span></button><button id="autoBtn" title="Automações"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Automações</span></button></div></header>
 <main>
   <section id="ecra">
     <div id="barra"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><div id="url">browser desligado</div></div>
@@ -976,7 +979,16 @@ addEventListener('input', () => ultimoUso = Date.now(), true);
 setTimeout(() => { void retomarTarefaBrowser(); }, 0);
 </script>
 <script src="skills.js"></script>
-<script src="vm-client.js"></script>  
-<script src="skills.js"></script>  
+<script src="vm-client.js"></script>
+<script>
+// Menu ⋯ do cabeçalho: Controlo, Automações e Skills (o botão Skills é criado pelo skills.js)
+(() => {
+  const m = $('maisMenu'), s = $('skillsBtn');
+  if (s) m.appendChild(s);
+  $('maisBtn').onclick = e => { e.stopPropagation(); m.hidden = !m.hidden; };
+  m.onclick = () => { m.hidden = true; };
+  document.addEventListener('click', () => { m.hidden = true; });
+})();
+</script>
 </body>
 </html>
