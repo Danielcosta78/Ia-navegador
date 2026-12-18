@@ -7,7 +7,7 @@ Worker que dá à app **Ia-navegador / Agente Web** um browser controlado por IA
 - Corre **automações agendadas** (Cron Trigger) mesmo com a app fechada.
 - Envia avisos por **ntfy** quando há novidades.
 
-Repo: https://github.com/Danielcosta78/Ia-navegador (branch `V2`)
+Repo: https://github.com/Danielcosta78/Ia-navegador
 
 ---
 
