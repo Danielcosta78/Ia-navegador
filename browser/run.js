@@ -13,7 +13,7 @@ const TARGET = RAW_TARGET && !/^[a-z][a-z0-9+.-]*:\/\//i.test(RAW_TARGET.trim())
   ? 'https://' + RAW_TARGET.trim() : (RAW_TARGET || '').trim();
 
 let browser, page, atual, humano = false;
-let servidorPronto = false, credencialPendente = null, ultimoEvento = 0;
+let servidorPronto = false, credencialPendente = null, ultimoEvento = 0, ackPublicado = 0;
 let registar = () => {};
 let chavePrivada, chavePublica;
 const segredos = [];
@@ -81,8 +81,9 @@ async function publicarImagem() {
 }
 async function publicarEstado(live, incluirImagem = true) {
   const alvo = paginaAtiva();
+  // ack = último comando de controlo já tratado; a app usa-o para libertar os botões
   const estado = { id: TASK_ID, live, human: humano, url: alvo ? alvo.url() : '',
-    title: alvo ? await alvo.title().catch(() => '') : '', updated: Date.now(), publicKey: chavePublica,
+    title: alvo ? await alvo.title().catch(() => '') : '', updated: Date.now(), publicKey: chavePublica, ack: ultimoEvento,
     ...(credencialPendente ? { credentialRequest: { id: credencialPendente.id, host: credencialPendente.host } } : {}) };
   if (segredos.length) {
     await apagarFicheiro(caminhoImagem, 'remover imagem protegida ' + TASK_ID);
@@ -116,10 +117,11 @@ async function consumirComandos() {
   for (const envelope of await lerComandos()) {
     ultimoEvento = envelope.n;
     let e;
-    try { e = descifrar(envelope); } catch (err) { registar(err.message); continue; }
+    try { e = descifrar(envelope); } catch (err) { registar(err.message); houveComando = true; continue; }
     if (humano) {
       if (e.t === 'done') { houveComando = true; return { done: true, changed: true }; }
-      try { await aplicar(e); houveComando = true; } catch (err) { registar('Comando recusado: ' + String(err.message || err).slice(0, 120)); }
+      try { await aplicar(e); } catch (err) { registar('Comando recusado: ' + String(err.message || err).slice(0, 120)); }
+      houveComando = true; // mesmo recusado, o comando foi tratado: a app pode libertar os botões
     } else if (credencialPendente && e.requestId === credencialPendente.id && e.host === credencialPendente.host) {
       const p = credencialPendente; credencialPendente = null; clearTimeout(p.timer);
       if (e.t === 'credential-error') p.error = String(e.message || 'Não foi possível obter a credencial.').slice(0, 200);
@@ -173,8 +175,10 @@ async function esperarInteracao(duracao, capturarImagem = true) {
   while (Date.now() < fim && (humano || credencialPendente)) {
     const r = await consumirComandos();
     if (r.done) return 'done';
-    if (r.changed && capturarImagem && humano) {
-      try { await publicarImagem(); } catch (e) { registar('Publicação de imagem: ' + String(e.message || e).slice(0, 120)); }
+    if (capturarImagem && humano && (r.changed || ultimoEvento !== ackPublicado)) {
+      // imagem nova + estado com ack: é isto que liberta os botões na app
+      try { await publicarEstado(true, true); ackPublicado = ultimoEvento; }
+      catch (e) { registar('Publicação do estado: ' + String(e.message || e).slice(0, 120)); }
       proximaImagem = Date.now() + 9000;
     } else if (capturarImagem && humano && Date.now() >= proximaImagem) {
       try { await publicarImagem(); } catch (e) { registar('Publicação de imagem: ' + String(e.message || e).slice(0, 120)); }
