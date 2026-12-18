@@ -79,12 +79,33 @@ async function publicarImagem() {
   await gravarFicheiro(caminhoImagem, imagem, 'imagem temporária ' + TASK_ID);
   return true;
 }
+// Posições (em pixels do ecrã do browser) dos campos de texto visíveis e se há um campo ativo.
+// A app usa-as para abrir o teclado do telemóvel logo ao tocar num campo. Não inclui conteúdo dos campos.
+async function lerCampos(alvo) {
+  const vazio = { campos: [], campo: false };
+  if (!alvo || alvo.isClosed()) return vazio;
+  try {
+    return await Promise.race([alvo.evaluate(() => {
+      const visivel = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+        return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+      const edita = e => !e.disabled && !e.readOnly && (e.tagName === 'TEXTAREA' ||
+        (e.tagName === 'INPUT' && /^(text|search|email|url|tel|password|number)$/i.test(e.type)) ||
+        e.isContentEditable || e.getAttribute('role') === 'textbox');
+      const campos = [...document.querySelectorAll('input,textarea,[contenteditable=""],[contenteditable="true"],[role="textbox"]')]
+        .filter(e => visivel(e) && edita(e)).slice(0, 40).map(e => { const r = e.getBoundingClientRect();
+          return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; });
+      const a = document.activeElement;
+      return { campos, campo: !!a && a !== document.body && edita(a) };
+    }), esperar(3000).then(() => vazio)]);
+  } catch { return vazio; }
+}
 async function publicarEstado(live, incluirImagem = true) {
   const alvo = paginaAtiva();
   // ack = último comando de controlo já tratado; a app usa-o para libertar os botões
   const estado = { id: TASK_ID, live, human: humano, url: alvo ? alvo.url() : '',
     title: alvo ? await alvo.title().catch(() => '') : '', updated: Date.now(), publicKey: chavePublica, ack: ultimoEvento,
     ...(credencialPendente ? { credentialRequest: { id: credencialPendente.id, host: credencialPendente.host } } : {}) };
+  if (humano && alvo) { const c = await lerCampos(alvo); estado.campos = c.campos; estado.campo = c.campo; }
   if (segredos.length) {
     await apagarFicheiro(caminhoImagem, 'remover imagem protegida ' + TASK_ID);
     estado.screenshot = false;
@@ -152,7 +173,7 @@ async function aplicar(e) {
   const p = paginaAtiva();
   const n = v => { v = Number(v); if (!Number.isFinite(v)) throw new Error('número inválido'); return v; };
   switch (e.t) {
-    case 'click': await p.mouse.click(n(e.x), n(e.y)); break;
+    case 'click': await p.mouse.click(n(e.x), n(e.y)); await p.waitForTimeout(250).catch(() => {}); break; // dá tempo ao site para focar o campo
     case 'type': await p.keyboard.type(String(e.text || '').slice(0, 500), { delay: 20 }); break;
     case 'key':
       if (!/^(Enter|Tab|Backspace|Escape|Delete|Arrow(Up|Down|Left|Right))$/.test(e.key)) throw new Error('tecla inválida');
