@@ -12,48 +12,60 @@ on:
         required: false
         default: ''
       script:
-        description: JS em base64 com acesso a page
+        description: JavaScript em base64 (nunca incluir credenciais)
         required: false
         default: ''
       manual:
         description: Controlo manual (true ou false)
         required: false
         default: 'false'
-      h:
-        description: SHA-256 da chave de controlo
-        required: false
-        default: ''
 
 permissions:
+  actions: read
   contents: write
+
+env:
+  NODE_OPTIONS: --unhandled-rejections=strict
 
 jobs:
   run:
     runs-on: ubuntu-latest
-    # 30 min: dá tempo a resolver um captcha ou a usar o controlo manual
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          # enquanto testas: o modo manual usa o código da branch controlo-manual
           ref: ${{ inputs.manual == 'true' && 'controlo-manual' || github.sha }}
+
+      - name: Preparar branch results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          BASE_SHA="$(git rev-parse HEAD)"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          if git -c http.https://github.com/.extraheader="$AUTH_HEADER" ls-remote --exit-code --heads origin results >/dev/null 2>&1; then
+            echo "A branch results já existe."
+          else
+            git checkout --orphan results
+            git rm -rf . >/dev/null 2>&1 || true
+            mkdir -p results
+            touch results/.gitkeep
+            git add results/.gitkeep
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "inicializar branch results"
+            if ! git -c http.https://github.com/.extraheader="$AUTH_HEADER" push origin results; then
+              if ! git -c http.https://github.com/.extraheader="$AUTH_HEADER" ls-remote --exit-code --heads origin results >/dev/null 2>&1; then exit 1; fi
+            fi
+            git checkout --detach "$BASE_SHA"
+          fi
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      # O Chrome já vem instalado no runner
-      - run: npm i playwright-core
+      - name: Instalar Playwright
+        run: npm i playwright-core
 
-      # Túnel para o controlo manual (só é usado se a IA pedir ajuda ou se pedires controlo)
-      - name: Instalar cloudflared
-        continue-on-error: true
-        run: |
-          curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
-          chmod +x /tmp/cloudflared
-
-      # Este passo corre o código da tarefa e NÃO tem acesso ao token
       - name: Correr navegador
         run: node browser/run.js
         env:
@@ -61,18 +73,22 @@ jobs:
           URL: ${{ inputs.url }}
           SCRIPT_B64: ${{ inputs.script }}
           MANUAL: ${{ inputs.manual }}
-          H: ${{ inputs.h }}
+          GH_TOKEN: ${{ github.token }}
 
-      # O token automático do GitHub só é usado aqui, para guardar o resultado
-      - name: Guardar resultado
+      - name: Guardar resultado, limitar retenção e compactar histórico
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           TASK_ID: ${{ inputs.task_id }}
+          RUN_ID: ${{ github.run_id }}
+          API_URL: ${{ github.api_url }}
+          REPOSITORY: ${{ github.repository }}
         run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          set -e
+          if ! [[ "$TASK_ID" =~ ^[a-z0-9]{6,40}$ ]]; then echo "task_id inválido"; exit 1; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORY}.git"
           if git ls-remote --exit-code --heads origin results >/dev/null 2>&1; then
             git fetch origin results
             git checkout -f -B results origin/results
@@ -81,16 +97,59 @@ jobs:
             git rm -rf . >/dev/null 2>&1 || true
           fi
           mkdir -p results
+          rm -f "results/${TASK_ID}.jpg"
           cp /tmp/out/* results/ 2>/dev/null || true
-          # manter só os últimos 50 resultados
-          for f in $(ls results/*.json 2>/dev/null | sort | head -n -50); do
-            rm -f "$f" "${f%.json}.jpg"
+          rm -f "results/${TASK_ID}.control.json"
+          mapfile -t antigos < <(find results -maxdepth 1 -type f -name '*.json' ! -name '*.control.json' -printf '%f\n' | sort | head -n -10)
+          for f in "${antigos[@]}"; do
+            rm -f "results/$f" "results/${f%.json}.jpg"
           done
-          git add results
-          git commit -m "resultado ${TASK_ID}" || exit 0
-          for i in 1 2 3 4 5; do
-            git push origin results && exit 0
-            git pull --rebase origin results || true
-            sleep 2
-          done
-          exit 1
+          git add -A results
+          if ! git diff --cached --quiet; then
+            git commit -m "resultado ${TASK_ID}"
+            PUSHED=0
+            for i in 1 2 3 4 5; do
+              if git push origin results; then PUSHED=1; break; fi
+              git pull --rebase origin results || true
+              sleep 2
+            done
+            if [ "$PUSHED" -ne 1 ]; then exit 1; fi
+          fi
+
+          # Não compactar enquanto outro runner estiver em fila ou ativo.
+          RUNS_JSON="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${API_URL}/repos/${REPOSITORY}/actions/workflows/browser.yml/runs?per_page=100")" || {
+            echo "Não foi possível verificar outras execuções; fica adiada a compactação do histórico."
+            exit 0
+          }
+          OUTROS="$(printf '%s' "$RUNS_JSON" | jq --argjson atual "$RUN_ID" '[.workflow_runs[] | select(.id != $atual and .status != "completed")] | length')"
+          if [ "$OUTROS" -gt 0 ]; then
+            echo "Há outra execução do browser ativa ou em fila; fica adiada a compactação."
+            exit 0
+          fi
+
+          RESULT_SHA="$(git rev-parse HEAD)"
+          SNAPSHOT="$(mktemp -d)"
+          cp -a results/. "$SNAPSHOT/"
+          git checkout --orphan "results-compacted-${RUN_ID}"
+          git rm -rf . >/dev/null 2>&1 || true
+          mkdir -p results
+          cp -a "$SNAPSHOT"/. results/
+          git add -A results
+          git commit -m "compactar histórico results; manter últimos 10 resultados"
+
+          # Revalidar o estado remoto e a concorrência imediatamente antes do force-push.
+          RUNS_JSON="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${API_URL}/repos/${REPOSITORY}/actions/workflows/browser.yml/runs?per_page=100")" || {
+            echo "Não foi possível repetir a verificação; fica adiada a compactação do histórico."
+            exit 0
+          }
+          OUTROS="$(printf '%s' "$RUNS_JSON" | jq --argjson atual "$RUN_ID" '[.workflow_runs[] | select(.id != $atual and .status != "completed")] | length')"
+          REMOTE_SHA="$(git ls-remote origin refs/heads/results | awk 'NR==1 {print $1}')"
+          if [ "$OUTROS" -gt 0 ] || [ "$REMOTE_SHA" != "$RESULT_SHA" ]; then
+            echo "O estado remoto mudou ou surgiu outro runner; fica adiada a compactação."
+            exit 0
+          fi
+          if ! git push --force origin "HEAD:refs/heads/results"; then
+            echo "Os resultados foram guardados, mas a compactação do histórico falhou."
+            exit 0
+          fi
+          echo "Branch results compactada; os últimos 10 resultados foram mantidos."
