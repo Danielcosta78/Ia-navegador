@@ -1,0 +1,42 @@
+name: vm
+run-name: vm ${{ inputs.task_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: ID da sessão
+        required: true
+permissions:
+  contents: write
+jobs:
+  vm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Preparar branch vm-sessions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          BASE_SHA="$(git rev-parse HEAD)"
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          if ! git -c http.https://github.com/.extraheader="$AUTH" ls-remote --exit-code --heads origin vm-sessions >/dev/null 2>&1; then
+            git checkout --orphan vm-sessions
+            git rm -rf . >/dev/null 2>&1 || true
+            mkdir -p vm && touch vm/.gitkeep && git add vm/.gitkeep
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "inicializar vm-sessions"
+            git -c http.https://github.com/.extraheader="$AUTH" push origin vm-sessions || true
+            git checkout --detach "$BASE_SHA"
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm i playwright-core
+      - name: Correr VM
+        run: node browser/vm.js
+        env:
+          TASK_ID: ${{ inputs.task_id }}
+          GH_TOKEN: ${{ github.token }}
