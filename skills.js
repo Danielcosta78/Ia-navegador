@@ -165,4 +165,7 @@ correr = function (t) {
 // Controlo manual do browser (ficheiro controlo.js)
 const sc = document.createElement('script');
 sc.src = 'controlo.js'; document.body.appendChild(sc);
+// Pesquisa e leitura mais eficazes (ficheiro inteligencia.js)
+const si = document.createElement('script');
+si.src = 'inteligencia.js'; document.body.appendChild(si);
 })();
