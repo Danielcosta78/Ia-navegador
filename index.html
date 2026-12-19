@@ -190,7 +190,7 @@ const guardado = k => { try { return localStorage.getItem(k) || '' } catch { ret
 const repoAuto = /\.github\.io$/.test(location.hostname) ? location.hostname.split('.')[0] + '/' + (location.pathname.split('/')[1] || location.hostname) : '';
 const cfg = { worker: ler('worker') || '', modelo: ler('modelo') || '@cf/openai/gpt-oss-120b',
   repo: ler('repo') || guardado('repo') || repoAuto || '', token: ler('token') || guardado('token') };
-if (!/gpt-oss-(120b|20b)$/.test(cfg.modelo)) cfg.modelo = '@cf/openai/gpt-oss-120b';
+if (!/^@(cf|hf)\/\S+$/.test(cfg.modelo)) cfg.modelo = '@cf/openai/gpt-oss-120b';
 
 const SISTEMA = `És um agente que usa um browser Chrome verdadeiro, a correr no GitHub Actions, para fazer tarefas pelo utilizador.
 Como funciona:
@@ -894,8 +894,49 @@ $('guardarCredencial').onclick = async () => {
 };
 addEventListener('beforeunload', () => { chaveCofre = null; entradasCofre = null; });
 
+// ───── Modelos do Workers AI (lista embutida; "tools" = suporta ferramentas, necessário para o agente) ─────
+const MODELOS = [
+  ['@cf/openai/gpt-oss-120b', 'GPT-OSS 120B', 1], ['@cf/openai/gpt-oss-20b', 'GPT-OSS 20B', 1],
+  ['@cf/moonshotai/kimi-k2.6', 'Kimi K2.6', 1], ['@cf/moonshotai/kimi-k2.5', 'Kimi K2.5', 1],
+  ['@cf/zai-org/glm-5.3', 'GLM 5.3', 1], ['@cf/zai-org/glm-5.2', 'GLM 5.2 (pago)', 1], ['@cf/zai-org/glm-4.7-flash', 'GLM 4.7 Flash', 1],
+  ['@cf/nvidia/nemotron-3-120b-a12b', 'Nemotron 3 120B', 1],
+  ['@cf/google/gemma-4-26b-a4b-it', 'Gemma 4 26B', 1],
+  ['@cf/qwen/qwen3.8-27b', 'Qwen 3.8 27B', 1],
+  ['@cf/deepseek-ai/deepseek-v4.1-flash-1214', 'DeepSeek V4.1 Flash (1214)', 1],
+  ['@cf/deepseek-ai/deepseek-v4.1-flash-1017', 'DeepSeek V4.1 Flash (1017)', 1],
+  ['@cf/thinkingmachines/inkling-2-small', 'Inkling 2 Small', 1],
+  ['@cf/meta/llama-4-scout-17b-16e-instruct', 'Llama 4 Scout 17B', 1],
+  ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', 'Llama 3.3 70B fast', 1],
+  ['@cf/mistralai/mistral-small-3.1-24b-instruct', 'Mistral Small 3.1 24B', 1],
+  ['@cf/ibm-granite/granite-4.0-h-micro', 'Granite 4.0 Micro', 1],
+  ['@cf/qwen/qwen2.5-coder-32b-instruct', 'Qwen 2.5 Coder 32B', 0],
+  ['@cf/meta/llama-3.2-11b-vision-instruct', 'Llama 3.2 11B Vision', 0],
+  ['@cf/aisingapore/gemma-sea-lion-v4-27b-it', 'Gemma SEA-LION 27B', 0],
+  ['@cf/utter-project/eurollm-9b-it', 'EuroLLM 9B', 0],
+  ['@cf/daily-co/phonellm-mini-alpha-2', 'PhoneLLM Mini', 0],
+];
+function desenharModelos(atual) {
+  let extra = []; try { extra = JSON.parse(ler('modelos_extra') || '[]'); } catch {}
+  const lista = [...MODELOS, ...extra.map(id => [id, id.replace(/^@(cf|hf)\//, ''), 0])];
+  if (atual && !lista.some(m => m[0] === atual)) lista.push([atual, atual.replace(/^@(cf|hf)\//, ''), 0]);
+  const sel = $('cModelo');
+  sel.replaceChildren(...lista.map(([id, nome, t]) => {
+    const o = document.createElement('option'); o.value = id;
+    o.textContent = nome + (t ? '' : ' · sem ferramentas'); return o;
+  }), Object.assign(document.createElement('option'), { value: '__outro__', textContent: 'Outro modelo (escrever o ID)…' }));
+  sel.value = atual || cfg.modelo;
+}
+$('cModelo').onchange = () => {
+  const sel = $('cModelo'); if (sel.value !== '__outro__') return;
+  const id = (prompt('ID do modelo do Workers AI, por ex. @cf/meta/llama-3.3-70b-instruct-fp8-fast') || '').trim();
+  if (!/^@(cf|hf)\/\S+$/.test(id)) { desenharModelos(cfg.modelo); if (id) alert('ID inválido. Tem de começar por @cf/ ou @hf/.'); return; }
+  let extra = []; try { extra = JSON.parse(ler('modelos_extra') || '[]'); } catch {}
+  if (!extra.includes(id)) por('modelos_extra', JSON.stringify([...extra, id]));
+  desenharModelos(id);
+};
+
 function abrirCfg() {
-  $('cWorker').value = cfg.worker; $('cModelo').value = cfg.modelo;
+  $('cWorker').value = cfg.worker; desenharModelos(cfg.modelo);
   $('cRepo').value = cfg.repo; $('cToken').value = cfg.token;
   atualizarEstadoCofre(); desenharCofre();
   $('cfg').showModal();
@@ -933,9 +974,9 @@ $('ficheiroCfg').onchange = async () => {
     }
     const repo = c.repo.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
     if (repo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('O repositório deve ter o formato utilizador/repo.');
-    if (!['@cf/openai/gpt-oss-120b', '@cf/openai/gpt-oss-20b'].includes(c.modelo)) throw new Error('O modelo no ficheiro não é suportado.');
+    if (!/^@(cf|hf)\/\S+$/.test(c.modelo)) throw new Error('O modelo no ficheiro não é suportado.');
     if (c.token.length > 5000) throw new Error('O token no ficheiro é demasiado longo.');
-    $('cWorker').value = worker; $('cModelo').value = c.modelo; $('cRepo').value = repo; $('cToken').value = c.token.trim();
+    $('cWorker').value = worker; desenharModelos(c.modelo); $('cRepo').value = repo; $('cToken').value = c.token.trim();
     alert('Definições carregadas nos campos. Revê-as e carrega em Guardar para aplicar. O ficheiro foi lido localmente; não foi enviado.');
   } catch (e) {
     alert('Não foi possível importar: ' + String(e.message || e));
