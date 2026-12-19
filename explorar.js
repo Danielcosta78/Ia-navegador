@@ -5,6 +5,10 @@
 (() => {
 'use strict';
 
+// Correção: a app lançava o workflow na branch "controlo-manual", que já não existe (erro 422). Usa sempre main.
+const cn = correrNavegador;
+correrNavegador = function () { if (!ramo || ramo === 'controlo-manual') ramo = 'main'; return cn.apply(this, arguments); };
+
 // ───────── Scripts que correm DENTRO do Chrome do runner (browser/run.js) ─────────
 // Escritos como funções normais e convertidos em texto com toString(): assim são verificáveis e testáveis.
 
