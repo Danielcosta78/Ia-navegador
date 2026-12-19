@@ -494,7 +494,7 @@ async function enviarCredencialAoBrowser(id, pubKey, pedido) {
 }
 async function correrNavegador(url, script, meu, extra = {}, idRetomar = '') {
   if (!cfg.token || !cfg.repo) throw new Error('Falta configurar o token do GitHub e o repositório em Definições.');
-  if (!ramo) ramo = 'controlo-manual';
+  if (!ramo) ramo = 'main';
   if (!idRetomar && lerTarefaBrowser()) throw new Error('Há uma tarefa anterior por recuperar. Atualiza a app para voltar a ligar-lhe ou escolhe Novo para a descartar.');
   const id = idRetomar || Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(15)), b => b.toString(16).padStart(2, '0')).join('');
   if (!idRetomar) {
