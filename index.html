@@ -144,8 +144,6 @@ dialog .cfg-actions button{min-width:84px;padding:8px 16px;font-size:13.5px}
   <input id="cWorker" placeholder="https://agente.o-teu-nome.workers.dev" inputmode="url">
   <label>Modelo</label>
   <select id="cModelo">
-    <option value="@cf/openai/gpt-oss-120b">GPT-OSS 120B (grátis)</option>
-    <option value="@cf/openai/gpt-oss-20b">GPT-OSS 20B (grátis, gasta menos)</option>
   </select>
   <div class="ok"><button type="button" id="atualizarModelos">Atualizar lista de modelos</button></div>
   <p id="estadoModelos" style="font-size:12px;color:var(--dim);margin-top:4px"></p>
@@ -896,67 +894,69 @@ $('guardarCredencial').onclick = async () => {
 };
 addEventListener('beforeunload', () => { chaveCofre = null; entradasCofre = null; });
 
-// ───── Modelos do Workers AI (lista embutida; "tools" = suporta ferramentas, necessário para o agente) ─────
-const MODELOS = [
-  ['@cf/openai/gpt-oss-120b', 'GPT-OSS 120B', 1], ['@cf/openai/gpt-oss-20b', 'GPT-OSS 20B', 1],
-  ['@cf/moonshotai/kimi-k2.6', 'Kimi K2.6', 1], ['@cf/moonshotai/kimi-k2.5', 'Kimi K2.5', 1],
-  ['@cf/zai-org/glm-5.3', 'GLM 5.3', 1], ['@cf/zai-org/glm-5.2', 'GLM 5.2 (pago)', 1], ['@cf/zai-org/glm-4.7-flash', 'GLM 4.7 Flash', 1],
-  ['@cf/nvidia/nemotron-3-120b-a12b', 'Nemotron 3 120B', 1],
-  ['@cf/google/gemma-4-26b-a4b-it', 'Gemma 4 26B', 1],
-  ['@cf/qwen/qwen3.8-27b', 'Qwen 3.8 27B', 1],
-  ['@cf/deepseek-ai/deepseek-v4.1-flash-1214', 'DeepSeek V4.1 Flash (1214)', 1],
-  ['@cf/deepseek-ai/deepseek-v4.1-flash-1017', 'DeepSeek V4.1 Flash (1017)', 1],
-  ['@cf/thinkingmachines/inkling-2-small', 'Inkling 2 Small', 1],
-  ['@cf/meta/llama-4-scout-17b-16e-instruct', 'Llama 4 Scout 17B', 1],
-  ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', 'Llama 3.3 70B fast', 1],
-  ['@cf/mistralai/mistral-small-3.1-24b-instruct', 'Mistral Small 3.1 24B', 1],
-  ['@cf/ibm-granite/granite-4.0-h-micro', 'Granite 4.0 Micro', 1],
-  ['@cf/qwen/qwen2.5-coder-32b-instruct', 'Qwen 2.5 Coder 32B', 0],
-  ['@cf/meta/llama-3.2-11b-vision-instruct', 'Llama 3.2 11B Vision', 0],
-  ['@cf/aisingapore/gemma-sea-lion-v4-27b-it', 'Gemma SEA-LION 27B', 0],
-  ['@cf/utter-project/eurollm-9b-it', 'EuroLLM 9B', 0],
-  ['@cf/daily-co/phonellm-mini-alpha-2', 'PhoneLLM Mini', 0],
-];
-const CATALOGO = 'https://developers.cloudflare.com/ai/models/index.md'; // catálogo oficial (só leitura, sem chave)
+// ───── Modelos do Workers AI: tudo lido em tempo real da documentação da Cloudflare (nada fixo) ─────
+const DOCS = 'https://developers.cloudflare.com';
+const CATALOGO = DOCS + '/ai/models/index.md';
 function lerCatalogo() { try { return JSON.parse(ler('catalogo') || 'null'); } catch { return null; } }
 function desenharModelos(atual) {
   const cat = lerCatalogo();
-  let base = cat && cat.lista && cat.lista.length ? cat.lista : MODELOS.map(([id, nome, t]) => ({ id, tools: !!t }));
+  let base = cat && cat.lista ? [...cat.lista] : [];
   let extra = []; try { extra = JSON.parse(ler('modelos_extra') || '[]'); } catch {}
   const vistos = new Set(base.map(m => m.id));
-  for (const id of [...extra, atual]) if (id && !id.startsWith('__') && !vistos.has(id)) { base = [...base, { id, tools: false }]; vistos.add(id); }
-  base = [...base].sort((x, y) => (y.tools - x.tools) || x.id.localeCompare(y.id));
+  for (const id of [...extra, atual, cfg.modelo]) if (id && !id.startsWith('__') && !vistos.has(id)) { base.push({ id, tools: null, pago: null }); vistos.add(id); }
+  const ordem = m => (m.pago === false ? 0 : m.pago === null ? 1 : 2);
+  base.sort((x, y) => (ordem(x) - ordem(y)) || ((y.tools === true) - (x.tools === true)) || x.id.localeCompare(y.id));
   const sel = $('cModelo');
   sel.replaceChildren(...base.map(m => {
     const o = document.createElement('option'); o.value = m.id;
-    o.textContent = m.id.replace(/^@(cf|hf)\//, '') + (m.tools ? '' : ' · sem ferramentas confirmadas'); return o;
+    o.textContent = (m.pago === true ? '[PAGO] ' : m.pago === false ? '[FREE] ' : '') + m.id.replace(/^@(cf|hf)\//, '') + (m.tools === false ? ' · sem ferramentas' : '');
+    return o;
   }), Object.assign(document.createElement('option'), { value: '__outro__', textContent: 'Outro modelo (escrever o ID)…' }));
   sel.value = atual || cfg.modelo;
   $('estadoModelos').textContent = cat && cat.lista && cat.lista.length
-    ? base.length + ' modelos · catálogo da Cloudflare de ' + new Date(cat.t).toLocaleString('pt-PT')
-    : 'Lista de reserva (' + base.length + '). Carrega em "Atualizar lista" para ler o catálogo atual.';
+    ? cat.lista.length + ' modelos · lidos da documentação da Cloudflare em ' + new Date(cat.t).toLocaleString('pt-PT')
+    : 'Ainda sem lista. Carrega em "Atualizar lista de modelos".';
 }
+let aAtualizar = false;
 async function atualizarCatalogo(silencioso) {
-  const st = $('estadoModelos'); if (!silencioso) st.textContent = 'A ler o catálogo da Cloudflare…';
+  if (aAtualizar) return; aAtualizar = true;
+  const st = $('estadoModelos'), btn = $('atualizarModelos'); btn.disabled = true;
+  if (!silencioso) st.textContent = 'A ler o catálogo da Cloudflare…';
   try {
     const r = await fetch(CATALOGO, { cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const txt = await r.text(), re = /\]\(https:\/\/developers\.cloudflare\.com\/ai\/models\/(@cf\/[^\/\s)]+\/[^\/\s)]+)\/?\)/g;
-    const conhecidas = new Set(MODELOS.filter(m => m[2]).map(m => m[0])), lista = [], ids = new Set();
-    let m, ini = 0;
+    const ids = [], vistos = new Set(); let m, ini = 0;
     while ((m = re.exec(txt))) {
       const seg = txt.slice(ini, m.index); ini = re.lastIndex;
-      const id = m[1];
-      if (!/Text Generation/.test(seg) || ids.has(id) || /clef|clairic|guard|lora|embed/i.test(id)) continue;
-      ids.add(id);
-      lista.push({ id, tools: conhecidas.has(id) || /function calling|tool calling|tool-driven|agentic/i.test(seg) });
+      if (/Text Generation/.test(seg) && !vistos.has(m[1]) && !/clef|clairic|guard|lora|embed/i.test(m[1])) { vistos.add(m[1]); ids.push(m[1]); }
     }
-    if (lista.length < 3) throw new Error('não encontrei modelos na página');
+    if (ids.length < 3) throw new Error('não encontrei modelos na página');
+    // detalhes recentes (menos de 24 h) são reaproveitados
+    const antigo = lerCatalogo(), mapa = new Map(((antigo && Date.now() - antigo.t < 864e5 && antigo.lista) || []).map(x => [x.id, x]));
+    const lista = ids.map(id => mapa.get(id) && mapa.get(id).pago !== null ? mapa.get(id) : { id, tools: null, pago: null });
+    let feitos = 0;
+    const falta = lista.filter(x => x.pago === null);
+    const trabalhar = async () => {
+      while (falta.length) {
+        const x = falta.shift();
+        try {
+          const rr = await fetch(DOCS + '/workers-ai/models/' + x.id.split('/').pop() + '/index.md', { cache: 'no-store' });
+          if (rr.ok) {
+            const t = await rr.text();
+            x.pago = /Paid access required|requires? (the )?Workers Paid/i.test(t);
+            x.tools = /Function calling[^\n]*\|\s*Yes\s*\|/i.test(t) || /^\s*[*-]\s*Function calling/im.test(t);
+          }
+        } catch {}
+        if (!silencioso) st.textContent = 'A ler os modelos… ' + (++feitos) + '/' + (feitos + falta.length);
+      }
+    };
+    await Promise.all([trabalhar(), trabalhar(), trabalhar(), trabalhar(), trabalhar()]);
     por('catalogo', JSON.stringify({ t: Date.now(), lista }));
     desenharModelos($('cModelo').value === '__outro__' ? cfg.modelo : $('cModelo').value);
   } catch (e) {
-    if (!silencioso) st.textContent = 'Não consegui ler o catálogo (' + e.message + '). A usar a última lista guardada.';
-  }
+    if (!silencioso) st.textContent = 'Não consegui ler o catálogo (' + e.message + ').';
+  } finally { aAtualizar = false; btn.disabled = false; }
 }
 $('atualizarModelos').onclick = () => atualizarCatalogo(false);
 $('cModelo').onchange = () => {
