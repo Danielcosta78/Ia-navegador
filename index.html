@@ -144,9 +144,9 @@ dialog .cfg-actions button{min-width:84px;padding:8px 16px;font-size:13.5px}
   <input id="cWorker" placeholder="https://agente.o-teu-nome.workers.dev" inputmode="url">
   <label>Modelo</label>
   <select id="cModelo">
+    <option value="@cf/openai/gpt-oss-120b">GPT-OSS 120B (grátis)</option>
+    <option value="@cf/openai/gpt-oss-20b">GPT-OSS 20B (grátis, gasta menos)</option>
   </select>
-  <div class="ok"><button type="button" id="atualizarModelos">Atualizar lista de modelos</button></div>
-  <p id="estadoModelos" style="font-size:12px;color:var(--dim);margin-top:4px"></p>
   <label>Repositório do navegador (utilizador/repo)</label>
   <input id="cRepo" placeholder="Danielcosta78/Ia-navegador" autocapitalize="off" autocomplete="off">
   <label>Token do GitHub</label>
@@ -190,7 +190,7 @@ const guardado = k => { try { return localStorage.getItem(k) || '' } catch { ret
 const repoAuto = /\.github\.io$/.test(location.hostname) ? location.hostname.split('.')[0] + '/' + (location.pathname.split('/')[1] || location.hostname) : '';
 const cfg = { worker: ler('worker') || '', modelo: ler('modelo') || '@cf/openai/gpt-oss-120b',
   repo: ler('repo') || guardado('repo') || repoAuto || '', token: ler('token') || guardado('token') };
-if (!/^@(cf|hf)\/\S+$/.test(cfg.modelo)) cfg.modelo = '@cf/openai/gpt-oss-120b';
+if (!/gpt-oss-(120b|20b)$/.test(cfg.modelo)) cfg.modelo = '@cf/openai/gpt-oss-120b';
 
 const SISTEMA = `És um agente que usa um browser Chrome verdadeiro, a correr no GitHub Actions, para fazer tarefas pelo utilizador.
 Como funciona:
@@ -894,83 +894,8 @@ $('guardarCredencial').onclick = async () => {
 };
 addEventListener('beforeunload', () => { chaveCofre = null; entradasCofre = null; });
 
-// ───── Modelos do Workers AI: tudo lido em tempo real da documentação da Cloudflare (nada fixo) ─────
-const DOCS = 'https://developers.cloudflare.com';
-const CATALOGO = DOCS + '/ai/models/index.md';
-function lerCatalogo() { try { return JSON.parse(ler('catalogo') || 'null'); } catch { return null; } }
-function desenharModelos(atual) {
-  const cat = lerCatalogo();
-  let base = cat && cat.lista ? [...cat.lista] : [];
-  let extra = []; try { extra = JSON.parse(ler('modelos_extra') || '[]'); } catch {}
-  const vistos = new Set(base.map(m => m.id));
-  for (const id of [...extra, atual, cfg.modelo]) if (id && !id.startsWith('__') && !vistos.has(id)) { base.push({ id, tools: null, pago: null }); vistos.add(id); }
-  const ordem = m => (m.pago === false ? 0 : m.pago === null ? 1 : 2);
-  base.sort((x, y) => (ordem(x) - ordem(y)) || ((y.tools === true) - (x.tools === true)) || x.id.localeCompare(y.id));
-  const sel = $('cModelo');
-  sel.replaceChildren(...base.map(m => {
-    const o = document.createElement('option'); o.value = m.id;
-    o.textContent = (m.pago === true ? '[PAGO] ' : m.pago === false ? '[FREE] ' : '') + m.id.replace(/^@(cf|hf)\//, '') + (m.tools === false ? ' · sem ferramentas' : '');
-    return o;
-  }), Object.assign(document.createElement('option'), { value: '__outro__', textContent: 'Outro modelo (escrever o ID)…' }));
-  sel.value = atual || cfg.modelo;
-  $('estadoModelos').textContent = cat && cat.lista && cat.lista.length
-    ? cat.lista.length + ' modelos · lidos da documentação da Cloudflare em ' + new Date(cat.t).toLocaleString('pt-PT')
-    : 'Ainda sem lista. Carrega em "Atualizar lista de modelos".';
-}
-let aAtualizar = false;
-async function atualizarCatalogo(silencioso) {
-  if (aAtualizar) return; aAtualizar = true;
-  const st = $('estadoModelos'), btn = $('atualizarModelos'); btn.disabled = true;
-  if (!silencioso) st.textContent = 'A ler o catálogo da Cloudflare…';
-  try {
-    const r = await fetch(CATALOGO, { cache: 'no-store' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const txt = await r.text(), re = /\]\(https:\/\/developers\.cloudflare\.com\/ai\/models\/(@cf\/[^\/\s)]+\/[^\/\s)]+)\/?\)/g;
-    const ids = [], vistos = new Set(); let m, ini = 0;
-    while ((m = re.exec(txt))) {
-      const seg = txt.slice(ini, m.index); ini = re.lastIndex;
-      if (/Text Generation/.test(seg) && !vistos.has(m[1]) && !/clef|clairic|guard|lora|embed/i.test(m[1])) { vistos.add(m[1]); ids.push(m[1]); }
-    }
-    if (ids.length < 3) throw new Error('não encontrei modelos na página');
-    // detalhes recentes (menos de 24 h) são reaproveitados
-    const antigo = lerCatalogo(), mapa = new Map(((antigo && Date.now() - antigo.t < 864e5 && antigo.lista) || []).map(x => [x.id, x]));
-    const lista = ids.map(id => mapa.get(id) && mapa.get(id).pago !== null ? mapa.get(id) : { id, tools: null, pago: null });
-    let feitos = 0;
-    const falta = lista.filter(x => x.pago === null);
-    const trabalhar = async () => {
-      while (falta.length) {
-        const x = falta.shift();
-        try {
-          const rr = await fetch(DOCS + '/workers-ai/models/' + x.id.split('/').pop() + '/index.md', { cache: 'no-store' });
-          if (rr.ok) {
-            const t = await rr.text();
-            x.pago = /Paid access required|requires? (the )?Workers Paid/i.test(t);
-            x.tools = /Function calling[^\n]*\|\s*Yes\s*\|/i.test(t) || /^\s*[*-]\s*Function calling/im.test(t);
-          }
-        } catch {}
-        if (!silencioso) st.textContent = 'A ler os modelos… ' + (++feitos) + '/' + (feitos + falta.length);
-      }
-    };
-    await Promise.all([trabalhar(), trabalhar(), trabalhar(), trabalhar(), trabalhar()]);
-    por('catalogo', JSON.stringify({ t: Date.now(), lista }));
-    desenharModelos($('cModelo').value === '__outro__' ? cfg.modelo : $('cModelo').value);
-  } catch (e) {
-    if (!silencioso) st.textContent = 'Não consegui ler o catálogo (' + e.message + ').';
-  } finally { aAtualizar = false; btn.disabled = false; }
-}
-$('atualizarModelos').onclick = () => atualizarCatalogo(false);
-$('cModelo').onchange = () => {
-  const sel = $('cModelo'); if (sel.value !== '__outro__') return;
-  const id = (prompt('ID do modelo do Workers AI, por ex. @cf/meta/llama-3.3-70b-instruct-fp8-fast') || '').trim();
-  if (!/^@(cf|hf)\/\S+$/.test(id)) { desenharModelos(cfg.modelo); if (id) alert('ID inválido. Tem de começar por @cf/ ou @hf/.'); return; }
-  let extra = []; try { extra = JSON.parse(ler('modelos_extra') || '[]'); } catch {}
-  if (!extra.includes(id)) por('modelos_extra', JSON.stringify([...extra, id]));
-  desenharModelos(id);
-};
-
 function abrirCfg() {
-  $('cWorker').value = cfg.worker; desenharModelos(cfg.modelo);
-  { const c = lerCatalogo(); if (!c || Date.now() - c.t > 36e5) atualizarCatalogo(true); }
+  $('cWorker').value = cfg.worker; $('cModelo').value = cfg.modelo;
   $('cRepo').value = cfg.repo; $('cToken').value = cfg.token;
   atualizarEstadoCofre(); desenharCofre();
   $('cfg').showModal();
@@ -1008,9 +933,9 @@ $('ficheiroCfg').onchange = async () => {
     }
     const repo = c.repo.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
     if (repo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('O repositório deve ter o formato utilizador/repo.');
-    if (!/^@(cf|hf)\/\S+$/.test(c.modelo)) throw new Error('O modelo no ficheiro não é suportado.');
+    if (!['@cf/openai/gpt-oss-120b', '@cf/openai/gpt-oss-20b'].includes(c.modelo)) throw new Error('O modelo no ficheiro não é suportado.');
     if (c.token.length > 5000) throw new Error('O token no ficheiro é demasiado longo.');
-    $('cWorker').value = worker; desenharModelos(c.modelo); $('cRepo').value = repo; $('cToken').value = c.token.trim();
+    $('cWorker').value = worker; $('cModelo').value = c.modelo; $('cRepo').value = repo; $('cToken').value = c.token.trim();
     alert('Definições carregadas nos campos. Revê-as e carrega em Guardar para aplicar. O ficheiro foi lido localmente; não foi enviado.');
   } catch (e) {
     alert('Não foi possível importar: ' + String(e.message || e));
