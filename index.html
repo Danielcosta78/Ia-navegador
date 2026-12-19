@@ -147,6 +147,8 @@ dialog .cfg-actions button{min-width:84px;padding:8px 16px;font-size:13.5px}
     <option value="@cf/openai/gpt-oss-120b">GPT-OSS 120B (grátis)</option>
     <option value="@cf/openai/gpt-oss-20b">GPT-OSS 20B (grátis, gasta menos)</option>
   </select>
+  <div class="ok"><button type="button" id="atualizarModelos">Atualizar lista de modelos</button></div>
+  <p id="estadoModelos" style="font-size:12px;color:var(--dim);margin-top:4px"></p>
   <label>Repositório do navegador (utilizador/repo)</label>
   <input id="cRepo" placeholder="Danielcosta78/Ia-navegador" autocapitalize="off" autocomplete="off">
   <label>Token do GitHub</label>
@@ -915,17 +917,48 @@ const MODELOS = [
   ['@cf/utter-project/eurollm-9b-it', 'EuroLLM 9B', 0],
   ['@cf/daily-co/phonellm-mini-alpha-2', 'PhoneLLM Mini', 0],
 ];
+const CATALOGO = 'https://developers.cloudflare.com/ai/models/index.md'; // catálogo oficial (só leitura, sem chave)
+function lerCatalogo() { try { return JSON.parse(ler('catalogo') || 'null'); } catch { return null; } }
 function desenharModelos(atual) {
+  const cat = lerCatalogo();
+  let base = cat && cat.lista && cat.lista.length ? cat.lista : MODELOS.map(([id, nome, t]) => ({ id, tools: !!t }));
   let extra = []; try { extra = JSON.parse(ler('modelos_extra') || '[]'); } catch {}
-  const lista = [...MODELOS, ...extra.map(id => [id, id.replace(/^@(cf|hf)\//, ''), 0])];
-  if (atual && !lista.some(m => m[0] === atual)) lista.push([atual, atual.replace(/^@(cf|hf)\//, ''), 0]);
+  const vistos = new Set(base.map(m => m.id));
+  for (const id of [...extra, atual]) if (id && !id.startsWith('__') && !vistos.has(id)) { base = [...base, { id, tools: false }]; vistos.add(id); }
+  base = [...base].sort((x, y) => (y.tools - x.tools) || x.id.localeCompare(y.id));
   const sel = $('cModelo');
-  sel.replaceChildren(...lista.map(([id, nome, t]) => {
-    const o = document.createElement('option'); o.value = id;
-    o.textContent = nome + (t ? '' : ' · sem ferramentas'); return o;
+  sel.replaceChildren(...base.map(m => {
+    const o = document.createElement('option'); o.value = m.id;
+    o.textContent = m.id.replace(/^@(cf|hf)\//, '') + (m.tools ? '' : ' · sem ferramentas confirmadas'); return o;
   }), Object.assign(document.createElement('option'), { value: '__outro__', textContent: 'Outro modelo (escrever o ID)…' }));
   sel.value = atual || cfg.modelo;
+  $('estadoModelos').textContent = cat && cat.lista && cat.lista.length
+    ? base.length + ' modelos · catálogo da Cloudflare de ' + new Date(cat.t).toLocaleString('pt-PT')
+    : 'Lista de reserva (' + base.length + '). Carrega em "Atualizar lista" para ler o catálogo atual.';
 }
+async function atualizarCatalogo(silencioso) {
+  const st = $('estadoModelos'); if (!silencioso) st.textContent = 'A ler o catálogo da Cloudflare…';
+  try {
+    const r = await fetch(CATALOGO, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const txt = await r.text(), re = /\]\(https:\/\/developers\.cloudflare\.com\/ai\/models\/(@cf\/[^\/\s)]+\/[^\/\s)]+)\/?\)/g;
+    const conhecidas = new Set(MODELOS.filter(m => m[2]).map(m => m[0])), lista = [], ids = new Set();
+    let m, ini = 0;
+    while ((m = re.exec(txt))) {
+      const seg = txt.slice(ini, m.index); ini = re.lastIndex;
+      const id = m[1];
+      if (!/Text Generation/.test(seg) || ids.has(id) || /clef|clairic|guard|lora|embed/i.test(id)) continue;
+      ids.add(id);
+      lista.push({ id, tools: conhecidas.has(id) || /function calling|tool calling|tool-driven|agentic/i.test(seg) });
+    }
+    if (lista.length < 3) throw new Error('não encontrei modelos na página');
+    por('catalogo', JSON.stringify({ t: Date.now(), lista }));
+    desenharModelos($('cModelo').value === '__outro__' ? cfg.modelo : $('cModelo').value);
+  } catch (e) {
+    if (!silencioso) st.textContent = 'Não consegui ler o catálogo (' + e.message + '). A usar a última lista guardada.';
+  }
+}
+$('atualizarModelos').onclick = () => atualizarCatalogo(false);
 $('cModelo').onchange = () => {
   const sel = $('cModelo'); if (sel.value !== '__outro__') return;
   const id = (prompt('ID do modelo do Workers AI, por ex. @cf/meta/llama-3.3-70b-instruct-fp8-fast') || '').trim();
@@ -937,6 +970,7 @@ $('cModelo').onchange = () => {
 
 function abrirCfg() {
   $('cWorker').value = cfg.worker; desenharModelos(cfg.modelo);
+  { const c = lerCatalogo(); if (!c || Date.now() - c.t > 36e5) atualizarCatalogo(true); }
   $('cRepo').value = cfg.repo; $('cToken').value = cfg.token;
   atualizarEstadoCofre(); desenharCofre();
   $('cfg').showModal();
